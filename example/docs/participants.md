@@ -30,6 +30,12 @@ words through; `status` shows what the catalog in use added. Were that key
 compromised, it would be replaced only by joining again with a package that
 names a new one.
 
+The catalog also names the study's current release. When it is newer than
+the one you joined with, the agent tells you once, in a notification on your
+desktop, and `status` says it too. It installs nothing: `npx @example/pharo-agent-study join`
+then shows what the release keeps that yours did not, and asks you before
+keeping more. Until you join again, the agent keeps what it kept.
+
 ## What is kept
 
 Only PLexus's and MCP's spans of the operations they record:

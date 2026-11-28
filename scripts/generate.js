@@ -19,7 +19,7 @@ const stack = new URL("../collector/", import.meta.url);
 
 /** What each generated file of the study holds, and whether it runs. */
 const outputs = {
-  [studyFiles.filter]: { text: transformModule(allowlist, study.version, engine) },
+  [studyFiles.filter]: { text: transformModule(allowlist, study, engine) },
   [path.join(studyFiles.collector, "otelcol.yaml")]: { text: collectorConfig(allowlist) },
   [studyFiles.page]: { text: participantsPage(allowlist, study) },
   ...Object.fromEntries(fs.readdirSync(stack).map((name) => [path.join(studyFiles.collector, name), {

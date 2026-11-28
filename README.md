@@ -44,6 +44,9 @@ npx <the study's package> status
 npx <the study's package> leave     # withdraws: removes everything join installed
 ```
 
+When the study releases a newer package, the agent says so once, and joining
+again shows what it changes and asks before keeping more.
+
 ## Documentation
 
 - [Studies](docs/studies.md): a study's files, what is code and what is data, the participants page.

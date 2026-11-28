@@ -11,8 +11,8 @@ import test from "node:test";
 import zlib from "node:zlib";
 import { generateKeyPairSync } from "node:crypto";
 import {
-  acceptCatalog, backoff, bodyCap, catalogCap, createForwarder, fetchCatalog, healthPath, identify, proof, queueCap, readSessions, runAgent, sendCap, sessionsText, signedCatalogFile,
-  startAgent, stopAgent, stopPath, verifyCatalog, whoListens,
+  acceptCatalog, backoff, bodyCap, catalogCap, createForwarder, fetchCatalog, healthPath, identify, newerRelease, notificationCommand, proof, queueCap, readSessions, releaseNotice, runAgent, sendCap,
+  sessionsText, signedCatalogFile, startAgent, stopAgent, stopPath, verifyCatalog, whoListens,
 } from "../src/agent.js";
 import { catalogPayload, publicKeyOf, signCatalog } from "../src/catalog.js";
 import { freePort, installAgent, packagedFiles } from "../src/install.js";
@@ -586,6 +586,95 @@ test("the agent asks for a newer catalog, takes one the project signed without a
       await stopAgent(port, testKey);
       await Promise.race([running, new Promise((resolve) => setTimeout(resolve, 2_000))]);
     }
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+})));
+
+test("a catalog names a newer release of the agent's study only of its package, later than its filter, and dated no later than tomorrow", () => {
+  const own = { packageName: "@s/study", version: "0.9.3" };
+  const now = Date.parse("2026-11-29T00:00:00Z");
+  const named = (version, name = own.packageName, published = "2026-11-28T00:00:00Z") => ({ published, study: { name, version } });
+  assert.equal(newerRelease(named("0.10.0"), own, now), "0.10.0");
+  assert.equal(newerRelease(named("1.0.0"), own, now), "1.0.0");
+  for (const version of ["0.9.3", "0.9.2", "0.1.0", "1.0.0-rc.1", "x", undefined]) assert.equal(newerRelease(named(/** @type {any} */ (version)), own, now), undefined, version);
+  assert.equal(newerRelease(named("1.0.0", "@other/study"), own, now), undefined);
+  assert.equal(newerRelease(named("1.0.0", own.packageName, "2026-12-01T00:00:00Z"), own, now), undefined);
+  assert.equal(newerRelease({ published: "2026-11-28T00:00:00Z" }, own, now), undefined);
+  assert.equal(newerRelease(named("1.0.0"), { version: "0.9.3" }, now), undefined);
+});
+
+test("the notification is a command of each desktop's own, its text quoted for it", () => {
+  assert.deepEqual(notificationCommand("a \"b\" \\", "it's", "darwin"), ["osascript", ["-e", 'display notification "it\'s" with title "a \\"b\\" \\\\"']]);
+  assert.deepEqual(notificationCommand("t", "x", "linux"), ["notify-send", ["--app-name=pharo-agent-telemetry", "t", "x"]]);
+  const [program, args] = /** @type {[string, string[]]} */ (notificationCommand("t", "it's", "win32"));
+  assert.equal(program, "powershell");
+  assert.ok(args.at(-1).includes("CreateTextNode('it''s')"), args.at(-1));
+  assert.equal(notificationCommand("t", "x", "freebsd"), undefined);
+});
+
+test("the agent tells of a newer release of its study once, from a catalog its filter cannot read too, and installs nothing", () => withCollector(async ({ endpoint }) => withServer(async ({ url, served }) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pat-agent-release-"));
+  const key = throwawayKey();
+  const serve = (text) => {
+    served.answer = (request, response) => response.writeHead(200, { "content-type": "application/json" }).end(text);
+  };
+  /** @type {Array<{ title: string, text: string }>} */
+  const told = [];
+  const notify = (title, text) => told.push({ title, text });
+  const state = () => JSON.parse(fs.readFileSync(path.join(directory, "state.json"), "utf8"));
+  /** @type {{ port: number, running: Promise<void> }[]} */
+  const agents = [];
+  const run = async () => {
+    const port = await freePort();
+    installAgent(directory, { port, endpoint, token: "t0ken", catalog: { url, publicKey: publicKeyOf(key) } }, packagedFiles(study));
+    fs.writeFileSync(path.join(directory, "telemetry-transform.key"), `${testKey}\n`);
+    const running = runAgent(directory, { catalogEvery: 200, notify });
+    const agent = { port, running };
+    agents.push(agent);
+    for (let attempt = 0; attempt < 100 && (await whoListens(port, testKey, 200)) !== "agent"; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    return agent;
+  };
+  const stop = async ({ port, running }) => {
+    assert.equal(await stopAgent(port, testKey), true);
+    await running;
+  };
+  const askedAgain = async () => {
+    const asked = served.requests;
+    for (let attempt = 0; attempt < 50 && served.requests < asked + 2; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  };
+  const filter = packagedFiles(study)["telemetry-transform.mjs"];
+  try {
+    const payload = catalogPayload(allowlist, new Date(Date.parse(builtIn.published) + 1_000).toISOString(), { name: study.name, version: "99.0.0" });
+    // Of a form this filter cannot read: refused, and told of all the same.
+    serve(signCatalog({ ...payload, schema: 2 }, key));
+    const first = await run();
+    await askedAgain();
+    assert.deepEqual(told, [releaseNotice(study.name, "99.0.0")]);
+    assert.equal(told[0].text, `Run "npx ${study.name} join" to see what it changes and agree to it. Until then, the agent keeps what it kept.`);
+    await stop(first);
+    assert.deepEqual(state().catalog.newer, { name: study.name, version: "99.0.0" });
+    assert.match(state().catalog.outcome, /^refused: it is of form 2/);
+    assert.equal(fs.readFileSync(path.join(directory, "telemetry-transform.mjs"), "utf8"), filter);
+    // Started again, it remembers what it told; another study's release, an older one, or another key's tell nothing.
+    const second = await run();
+    for (const text of [
+      signCatalog({ ...payload, study: { name: "@other/study", version: "100.0.0" } }, key),
+      signCatalog({ ...payload, study: { name: study.name, version: "98.0.0" } }, key),
+      signCatalog({ ...payload, study: { name: study.name, version: "100.0.0" } }, throwawayKey()),
+    ]) {
+      serve(text);
+      await askedAgain();
+    }
+    assert.equal(told.length, 1);
+    // A later one is told of.
+    serve(signCatalog({ ...payload, study: { name: study.name, version: "99.1.0" } }, key));
+    await askedAgain();
+    await stop(second);
+    assert.deepEqual(told.at(-1), releaseNotice(study.name, "99.1.0"));
+    assert.equal(told.length, 2);
+    assert.deepEqual(state().catalog.newer, { name: study.name, version: "99.1.0" });
+  } finally {
+    for (const agent of agents) await stopAgent(agent.port, testKey).catch(() => false);
     fs.rmSync(directory, { recursive: true, force: true });
   }
 })));

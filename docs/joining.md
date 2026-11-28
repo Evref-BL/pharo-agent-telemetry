@@ -61,6 +61,25 @@ tools already running show too, answers `status` and `join` as a preview, and
 starts the agent again after. A joined preview that is killed leaves
 `preview.json` in the agent's directory, and `status` says to join again.
 
+## A newer release
+
+What a participant agreed to changes only when they join again: a release
+that keeps more never reaches them by itself. The signed catalog names the
+study's release it was signed from, and an agent of an older release that
+receives one, even one its filter cannot read, tells its participant once:
+a notification on the desktop (`osascript` on macOS, `notify-send` on Linux,
+a Windows PowerShell toast), best effort, and `status`, which also gives the
+command. It remembers the version it told of in its `catalog.json`, and
+installs nothing.
+
+Joining again, `join` compares what the installed filter keeps (its `kept`:
+each service's spans, and the attributes, with what the page says of each)
+with what the release keeps, lists what it adds and what it drops, and asks
+before keeping more: on a terminal it asks, `--yes` agrees in advance, and
+otherwise it stops before changing anything. A filter from before filters
+said what they keep is asked about the same way. On the same port, `join`
+says the tools need no restart.
+
 Only the command line reaches the real service manager: `runCommand` runs a
 service command only when its environment opts in as the command line does,
 outside `node --test`, and when `HOME` is the account's own home (a service

@@ -389,14 +389,29 @@ function compactJson(value, indent = "") {
 }
 
 /**
+ * What a filter keeps, as join compares two: each service's spans, and the
+ * resource and span attributes, with what the participants page says of each.
+ *
+ * @param {Allowlist} allowlist
+ */
+export function keptBy(allowlist) {
+  const about = (specs) => Object.fromEntries(Object.entries(specs ?? {}).map(([key, spec]) => [key, spec.about ?? ""]));
+  return {
+    services: Object.fromEntries(Object.entries(allowlist.services ?? {}).map(([service, spec]) => [service, [...(spec.spans ?? [])]])),
+    resource: about(allowlist.resource),
+    span: about(allowlist.span),
+  };
+}
+
+/**
  * The filter the agent runs: src/rules.js with the allowlist in it, and the
  * key read from beside it.
  *
  * @param {Allowlist} allowlist
- * @param {string} version the study's
+ * @param {{ name: string, version: string }} study the study's package
  * @param {string} engine src/rules.js
  */
-export function transformModule(allowlist, version, engine) {
+export function transformModule(allowlist, { name, version }, engine) {
   const body = engine
     .split("\n")
     .filter((line) => !line.startsWith("import "))
@@ -414,6 +429,12 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 export const version = ${quoted(version)};
+
+/** The study's package, whose newer release the agent tells its participant of. */
+export const packageName = ${quoted(name)};
+
+/** What this filter keeps, which join compares with a newer release's: each service's spans, and the attributes, with what the participants page says of each. */
+export const kept = ${compactJson(keptBy(allowlist))};
 
 const allowlist = ${compactJson(allowlist)};
 ${body}
@@ -447,7 +468,7 @@ export const catalogAdded = (other) => catalogAdditions(allowlist, other);
  * @param {import("./study.js").Study} study
  */
 export function studyFilter(study) {
-  return transformModule(readAllowlist(study), study.version, fs.readFileSync(new URL("./rules.js", import.meta.url), "utf8"));
+  return transformModule(readAllowlist(study), study, fs.readFileSync(new URL("./rules.js", import.meta.url), "utf8"));
 }
 
 /**
@@ -621,6 +642,12 @@ thus add names and words to those lists, which would let names made of such
 words through; \`status\` shows what the catalog in use added. Were that key
 compromised, it would be replaced only by joining again with a package that
 names a new one.
+
+The catalog also names the study's current release. When it is newer than
+the one you joined with, the agent tells you once, in a notification on your
+desktop, and \`status\` says it too. It installs nothing: \`${npx} join\`
+then shows what the release keeps that yours did not, and asks you before
+keeping more. Until you join again, the agent keeps what it kept.
 
 ## What is kept
 

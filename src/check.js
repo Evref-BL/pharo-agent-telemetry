@@ -34,15 +34,15 @@ export function checkRequest(now = Date.now()) {
  * signed by its private key, readable by the agents and dated no later than
  * now; with `allowlist` too, it must hold the sets that grow as the
  * collector's configuration was generated with, and nothing the agents
- * would leave out.
+ * would leave out; with `study`, it must name that release of the study.
  *
  * @param {string} endpoint the collector's public URL
  * @param {string} token
  * @param {typeof fetch} [fetcher]
- * @param {{ publicKey?: string, url?: string, sets?: Record<string, string[]>, allowlist?: any, now?: number }} [catalog]
+ * @param {{ publicKey?: string, url?: string, sets?: Record<string, string[]>, allowlist?: any, study?: { name: string, version: string }, now?: number }} [catalog]
  * @returns {Promise<Array<{ expectation: string, held: boolean, saw: string }>>}
  */
-export async function checkDeployment(endpoint, token, fetcher = fetch, { publicKey, url, sets, allowlist, now = Date.now() } = {}) {
+export async function checkDeployment(endpoint, token, fetcher = fetch, { publicKey, url, sets, allowlist, study, now = Date.now() } = {}) {
   const base = endpoint.replace(/\/+$/, "");
   const post = (path, headers) => fetcher(`${base}${path}`, {
     method: "POST",
@@ -77,6 +77,11 @@ export async function checkDeployment(endpoint, token, fetcher = fetch, { public
         const same = JSON.stringify(verified.payload.sets) === JSON.stringify(sets);
         const leftOut = catalogLeftOut(allowlist, verified.payload);
         results.push({ expectation: "the catalog holds the sets the collector's configuration was generated with, and nothing the agents leave out", held: same && leftOut.length === 0, saw: !same ? "other sets" : leftOut.length > 0 ? `the agents leave out ${leftOut.slice(0, 3).join(", ")}` : "the same sets" });
+      }
+      if (study !== undefined) {
+        const named = verified.payload.study;
+        const saw = named?.name && named?.version ? `${named.name} ${named.version}` : "no release";
+        results.push({ expectation: `the catalog names this release, ${study.name} ${study.version}, for the agents of an older one to tell their participants`, held: named?.name === study.name && named?.version === study.version, saw });
       }
     }
   }

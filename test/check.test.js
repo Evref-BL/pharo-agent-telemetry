@@ -46,6 +46,16 @@ test("the catalog is checked where the agents ask for it: signed, readable, date
     assert.deepEqual(await failed(`${base}/custom/catalog.json`), ["other sets"]);
     served = signCatalog({ ...payload, published: "Nov 23 2026" }, key);
     assert.match((await failed(`${base}/custom/catalog.json`))[0], /its date is not a UTC date/);
+    // Given the study's release, the catalog must name it, for the agents of an older one to tell their participants.
+    const release = { name: "@s/study", version: "1.2.3" };
+    const unnamed = async () => (await checkDeployment(base, "token", answered, { publicKey: publicKeyOf(key), url: `${base}/custom/catalog.json`, allowlist, sets: catalogPayload(allowlist, "").sets, study: release }))
+      .filter((result) => !result.held && /catalog/.test(result.expectation)).map((result) => result.saw);
+    served = signCatalog(catalogPayload(allowlist, payload.published, release), key);
+    assert.deepEqual(await unnamed(), []);
+    served = signCatalog(catalogPayload(allowlist, payload.published, { ...release, version: "1.2.2" }), key);
+    assert.deepEqual(await unnamed(), ["@s/study 1.2.2"]);
+    served = signCatalog(payload, key);
+    assert.deepEqual(await unnamed(), ["no release"]);
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(() => resolve(undefined)));

@@ -178,7 +178,9 @@ test("sign-catalog makes a key outside the study only, never replaces one, and s
     assert.equal(signed.status, 0, signed.stderr);
     const verified = verifyCatalog(fs.readFileSync(out, "utf8"), publicKey);
     assert.ok("payload" in verified, JSON.stringify(verified));
-    assert.deepEqual(verified.payload, catalogPayload(readAllowlist(study), "2026-11-01T00:00:00.000Z"));
+    // It names the study's release it is signed from, for the agents of an older one to tell their participants.
+    assert.deepEqual(verified.payload, catalogPayload(readAllowlist(study), "2026-11-01T00:00:00.000Z", study));
+    assert.deepEqual(verified.payload.study, { name: study.name, version: study.version });
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

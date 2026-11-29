@@ -265,6 +265,14 @@ test("the page names who answers for the data, its officer and where it is once 
   assert.doesNotMatch(published, /Nobody else receives it/);
 });
 
+test("the page says that every run of the tools joins, scripts included, how to keep one out, and that status names unknown clients", () => {
+  const page = participantsPage(allowlist, study);
+  assert.match(page, /^Every run of the tools on your machine reads these files, whoever starts it:$/m);
+  assert.ok(page.includes('`XDG_CONFIG_HOME="$(mktemp -d)" ./your-script`'), page);
+  assert.match(page, /An `OTEL_\*` variable cannot keep a run out/);
+  assert.match(page, /`status` names the clients the allowlist does not know/);
+});
+
 test("join --endpoint naming the study's collector, however written, joins it as the study's", () => {
   const ours = "https://telemetry.example.org";
   for (const given of [undefined, ours, `${ours}/`, "https://TELEMETRY.example.org", "https://telemetry.example.org:443/"]) assert.equal(isStudyCollector(given, ours), true, String(given));
@@ -609,6 +617,13 @@ test("status shows the catalog of names the agent filters with: its date, the re
   const status = cli("status").stdout;
   assert.match(status, /^Catalog of the names kept: from https:\/\/c\.test\/pharo-agent-telemetry\/catalog\.json, of 2030-01-01T00:00:00\.000Z, read from MCP v9\.0\.0; asked for a newer one 3 h ago: accepted\.$/m);
   assert.match(status, /^It adds to the package's lists: MCP tools: new_tool; project words: zzqx, ok2\.$/m);
+}));
+
+test("status names the clients the agent kept as _OTHER, and how to keep a script's runs out", () => withHome(({ cli, agent }) => {
+  assert.equal(cli("join", "--endpoint", "https://c.test").status, 0);
+  assert.doesNotMatch(cli("status").stdout, /Clients the allowlist does not know/);
+  fs.writeFileSync(path.join(agent, "state.json"), JSON.stringify({ started: new Date().toISOString(), received: {}, unknownClients: { spans: { "a-script": 40, 'say "hi"': 1 }, otherNames: 3 }, forwarded: {} }));
+  assert.ok(cli("status").stdout.includes('\nClients the allowlist does not know, sent as _OTHER: "a-script" in 40 span(s), "say \\"hi\\"" in 1 span(s), other names in 3 span(s). A script among them joins too: run it with XDG_CONFIG_HOME set to an empty directory to keep it out.\n'));
 }));
 
 test("status says when the study has a newer release, and how to take it", () => withHome(({ cli, agent }) => {

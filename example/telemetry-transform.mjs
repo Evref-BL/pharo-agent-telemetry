@@ -462,6 +462,9 @@ const originKey = "pharo.mcp.tool.origin";
 const forwardedKey = "plexus.call.forwarded";
 const sessionKey = "session.id";
 
+/** The attributes that name a call's client as it introduced itself: the agent tells its participant the names the allowlist does not know. */
+const clientKeys = ["plexus.client.name", "pharo.mcp.client.name"];
+
 /** The attribute the agent adds: where a span comes in its session, which times kept to the week lose. */
 const offsetKey = "pharo_agent_telemetry.session.offset_ms";
 
@@ -813,6 +816,25 @@ function keepNames(rules, attributes, service, kind) {
 }
 
 /**
+ * The names a span gave its client that the rules kept as their attribute's
+ * `otherwise`, each once, masked when one holds an address, a path or an email.
+ *
+ * @param {ReturnType<typeof compile>} rules
+ * @param {any[] | undefined} given the span's attributes as sent
+ * @param {Map<string, { value: any }>} kept the attributes the rules keep of them
+ */
+function unknownClients(rules, given, kept) {
+  const names = new Set();
+  for (const key of clientKeys) {
+    const otherwise = rules.span.find((spec) => spec.key === key)?.otherwise;
+    const name = (given ?? []).find((entry) => entry.key === key)?.value?.stringValue;
+    if (otherwise === undefined || kept.get(key)?.value !== otherwise || typeof name !== "string" || name === otherwise) continue;
+    names.add(rules.blocked.some((each) => each.test.test(name)) ? masked : name);
+  }
+  return names;
+}
+
+/**
  * One span as the rules keep it, or undefined when they drop it.
  *
  * @param {ReturnType<typeof compile>} rules
@@ -854,6 +876,8 @@ function keepSpan(rules, span, service, options) {
   if (end > start) attributes.set("span.duration_ms", { type: "double", value: Number((end - start) / 1_000_000n) });
   else if (!attributes.has("span.duration_ms")) attributes.set("span.duration_ms", { type: "double", value: 0 });
 
+  if (options.unknownClient) for (const client of unknownClients(rules, span.attributes, attributes)) options.unknownClient(client);
+
   // Ids hash within their session and week: a caller's constant trace context links no two sessions.
   const id = (tag, value, length) => (options.hash ? options.hash(tag, `${day}:${session ?? ""}:${value.toLowerCase()}`, length) : value.toLowerCase());
   return {
@@ -882,13 +906,15 @@ function keepSpan(rules, span, service, options) {
  *   report?: (problem: string) => void,
  *   sessionOffset?: (session: string, start: bigint) => bigint,
  *   filterVersion?: string,
+ *   unknownClient?: (name: string) => void,
  * }} [options]
  *   without `hash`, ids and session ids are kept as they are, as `pharo-agent-telemetry audit` reads an archive;
  *   with `sessionOffset`, each span with a session gets its offset in it, as the agent adds it;
- *   with `filterVersion`, each resource the version of the filter, in place of any a tool sent, when the allowlist lists it
+ *   with `filterVersion`, each resource the version of the filter, in place of any a tool sent, when the allowlist lists it;
+ *   `unknownClient` is told, for each span kept, each name it gave its client that is kept as `_OTHER`
  */
 function transformTraces(rules, request, options = {}) {
-  const settings = { hash: options.hash, report: options.report ?? (() => {}), sessionOffset: options.sessionOffset };
+  const settings = { hash: options.hash, report: options.report ?? (() => {}), sessionOffset: options.sessionOffset, unknownClient: options.unknownClient };
   const stamp = typeof options.filterVersion === "string" && rules.resource.some((spec) => spec.key === filterVersionKey) ? options.filterVersion : undefined;
   if (request === null || typeof request !== "object" || !Array.isArray(request.resourceSpans)) return null;
   const resourceSpans = [];
@@ -1063,20 +1089,25 @@ function withCatalogSets(allowlist, catalog) {
  *
  * @param {any} allowlist
  * @param {string | undefined} key
- * @param {{ offsets?: boolean, sessions?: Map<string, { first: bigint, seen: number }>, catalog?: any, filterVersion?: string }} [options] `offsets: false` leaves out the places, as the collector, which cannot know them; `sessions`, the first span of each session the agent saw, which it keeps across its restarts; `catalog`, a newer catalog the agent accepted (catalogProblem finds nothing in it), whose additions the sets take; `filterVersion`, the study's version, stamped on each resource
+ * @param {{ offsets?: boolean, sessions?: Map<string, { first: bigint, seen: number }>, catalog?: any, filterVersion?: string, unknownClient?: (name: string) => void }} [options] `offsets: false` leaves out the places, as the collector, which cannot know them; `sessions`, the first span of each session the agent saw, which it keeps across its restarts; `catalog`, a newer catalog the agent accepted (catalogProblem finds nothing in it), whose additions the sets take; `filterVersion`, the study's version, stamped on each resource; `unknownClient`, told of each client name a span returned keeps as `_OTHER`, once for each such span
  */
-function createTransform(allowlist, key, { offsets = true, sessions, catalog, filterVersion } = {}) {
+function createTransform(allowlist, key, { offsets = true, sessions, catalog, filterVersion, unknownClient } = {}) {
   if (catalog !== undefined && catalogProblem(catalog)) throw new Error(`The catalog is refused: ${catalogProblem(catalog)}.`);
   const rules = compile(catalog === undefined ? allowlist : withCatalogSets(allowlist, catalog));
   const hash = typeof key === "string" && /^[0-9a-f]{32,128}$/.test(key) ? keyedHash(key) : undefined;
   const sessionOffset = offsets ? sessionOffsets(Date.now, sessions) : undefined;
   return (signal, request) => {
     if (signal !== "traces" || hash === undefined) return null;
+    const clients = [];
+    let kept;
     try {
-      return transformTraces(rules, request, { hash, sessionOffset, filterVersion });
+      kept = transformTraces(rules, request, { hash, sessionOffset, filterVersion, ...(unknownClient ? { unknownClient: (name) => clients.push(name) } : {}) });
     } catch {
       return null;
     }
+    // Told only of what is returned: a request that fails part way sends nothing.
+    for (const name of clients) unknownClient?.(name);
+    return kept;
   };
 }
 

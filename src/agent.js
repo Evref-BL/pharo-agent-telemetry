@@ -625,16 +625,29 @@ function spanCount(request, service) {
     .reduce((sum, each) => sum + (Array.isArray(each?.scopeSpans) ? each.scopeSpans : []).reduce((spans, scoped) => spans + (Array.isArray(scoped?.spans) ? scoped.spans.length : 0), 0), 0);
 }
 
+/** The most client names the state keeps, and the most characters of each: the spans of other names are counted together. */
+export const clientNames = { names: 16, length: 64 };
+
 /**
  * What the agent says in its state file: when it started, the requests and
- * spans it received of each tool, how many spans the filter kept, when the
- * last request came, and what it sent. It stays on this machine, for `status`.
+ * spans it received of each tool, how many spans the filter kept, the names
+ * of the clients it kept as `_OTHER`, when the last request came, and what
+ * it sent. It stays on this machine, for `status`.
  */
-function agentState(forwarder, now = Date.now, catalog = () => undefined) {
+export function agentState(forwarder, now = Date.now, catalog = () => undefined) {
   const started = new Date(now()).toISOString();
   /** @type {Record<string, { requests: number, kept: number, spans: number, keptSpans: number, last: string }>} */
   const received = {};
+  /** @type {Map<string, number>} */
+  const clients = new Map();
+  let otherClients = 0;
   return {
+    /** A span kept a client's name as `_OTHER`: the name, its characters that show as nothing or move text made `?`, cut to its first characters. */
+    unknownClient(name) {
+      const shown = [...name.replace(/\p{C}/gu, "?")].slice(0, clientNames.length).join("");
+      if (clients.has(shown) || clients.size < clientNames.names) clients.set(shown, (clients.get(shown) ?? 0) + 1);
+      else otherClients += 1;
+    },
     observe(signal, request, kept) {
       const services = new Set((request?.resourceSpans ?? []).map(serviceOf));
       for (const service of services.size === 0 ? [undefined] : services) {
@@ -654,6 +667,7 @@ function agentState(forwarder, now = Date.now, catalog = () => undefined) {
       return `${JSON.stringify({
         started,
         received,
+        ...(clients.size > 0 ? { unknownClients: { spans: Object.fromEntries(clients), ...(otherClients > 0 ? { otherNames: otherClients } : {}) } } : {}),
         forwarded: { ...forwarder.counts, ...(last ? { last: { at: new Date(last.at).toISOString(), outcome: last.outcome } } : {}) },
         ...(forwarder.closedUntil > now() ? { pausedUntil: new Date(forwarder.closedUntil).toISOString() } : {}),
         catalog: catalog(),
@@ -720,13 +734,15 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
   let inUse = { published: builtIn?.published, releases: builtIn?.releases, from: "package" };
   let { signed, checked, told } = updates ? readSignedCatalog(directory) : {};
   let outcome = weak ? "none asked for: the public key is one anyone can sign for" : undefined;
-  let transform = filter(secret, { sessions });
+  // The state, made below, counts the client names the filter keeps as _OTHER.
+  const unknownClient = (name) => state.unknownClient(name);
+  let transform = filter(secret, { sessions, unknownClient });
   const take = (text) => {
     const verified = verifyCatalog(text, source.publicKey);
     if ("refused" in verified) return verified.refused;
     const decided = acceptCatalog(verified.payload, inUse, catalogRefusal, now());
     if ("refused" in decided) return decided.refused;
-    transform = filter(secret, { sessions, catalog: decided.accepted });
+    transform = filter(secret, { sessions, catalog: decided.accepted, unknownClient });
     inUse = { published: decided.accepted.published, releases: decided.accepted.releases, from: source.url, added: catalogAdded?.(decided.accepted) ?? {} };
     signed = text;
     return undefined;

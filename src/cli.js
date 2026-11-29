@@ -357,6 +357,11 @@ function stateLines(state, port) {
   const lines = [received.length === 0
     ? `Received: nothing since the agent started, ${ago(state.started)}: no tool sends to 127.0.0.1:${port} yet.`
     : `Received since the agent started (${ago(state.started)}): ${received.map(([name, each]) => `${name} ${each.requests} request(s)${typeof each.spans === "number" ? `, ${each.keptSpans} of ${each.spans} span(s) kept` : ""}, the last ${ago(each.last)}`).join("; ")}.`];
+  const clients = Object.entries(state.unknownClients?.spans ?? {});
+  if (clients.length > 0) {
+    const others = state.unknownClients.otherNames > 0 ? `, other names in ${state.unknownClients.otherNames} span(s)` : "";
+    lines.push(`Clients the allowlist does not know, sent as _OTHER: ${clients.map(([name, spans]) => `${JSON.stringify(name)} in ${spans} span(s)`).join(", ")}${others}. A script among them joins too: run it with XDG_CONFIG_HOME set to an empty directory to keep it out.`);
+  }
   const forwarded = state.forwarded ?? {};
   if (forwarded.last) {
     lines.push(`Sent to the collector: ${forwarded.sent ?? 0} request(s), ${forwarded.failed ?? 0} failed, ${forwarded.refused ?? 0} refused, ${forwarded.dropped ?? 0} dropped; the last send ${ago(forwarded.last.at)}: ${forwarded.last.outcome}.`);

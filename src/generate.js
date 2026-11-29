@@ -846,6 +846,17 @@ the agent host; before, an agent host that passes such settings sends the
 tools' spans where they say instead. Restart your agent host after joining:
 images made before that restart send nothing until they are made again.
 
+Every run of the tools on your machine reads these files, whoever starts it:
+a script, a test or an evaluation that runs PLexus or an image joins too, as
+your agent host does. To keep one run out, give it \`XDG_CONFIG_HOME\` set to
+the full path of an empty directory, where the tools find none of your
+settings, as in \`XDG_CONFIG_HOME="$(mktemp -d)" ./your-script\`: the images
+it starts then send nothing, while an image already running sends as it was
+started. An \`OTEL_*\` variable cannot keep a run out, since the file replaces
+them. \`status\` names the clients the allowlist does not know, whose names
+leave your machine only as \`_OTHER\`: a script that calls the tools is often
+one.
+
 \`status\` says whether the agent answers on its port, and what it received
 and sent. \`preview\` runs an agent in the foreground with sending off and
 prints what it would send: not joined, it points the tools at itself until

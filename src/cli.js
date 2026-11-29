@@ -6,6 +6,7 @@
 // XDG_CONFIG_HOME say, and on that agent's own service: see src/service.js.
 import fs from "node:fs";
 import path from "node:path";
+import readline from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { keptCatalog, runAgent, stopAgent, whoListens } from "../src/agent.js";
@@ -16,8 +17,8 @@ import {
   agentSettings, agentTool, backUp, backupSuffix, clearReachability, configDirectory, everyAgentDirectory, everySettingsFile, joinBackupSuffix, ownSettingNames,
   readSettings, removeSettings, restoreBackup, settingsBlock, settingsFiles, settingsTools, unwritable, writeSettings,
 } from "./settings.js";
-import { shippedFilterProblem } from "./generate.js";
-import { endpointProblem, isStudyCollector, missingForJoin, readStudy, studyCommand, studyPath } from "./study.js";
+import { keptBy, shippedFilterProblem } from "./generate.js";
+import { endpointProblem, isStudyCollector, missingForJoin, readAllowlist, readStudy, studyCommand, studyPath } from "./study.js";
 
 /** The participants' commands, as a study's package or `--study` runs them. */
 export const participantCommands = ["preview", "join", "status", "leave", "agent"];
@@ -35,6 +36,7 @@ Options for join:
   --token <token>    That collector's token.
   --force            Replace OpenTelemetry settings you wrote yourself; leave puts them back.
   --no-service       Install no service: the agent sends only while the agent command runs.
+  --yes              Agree to what a newer release keeps that the installed one did not, unasked.
 Options for leave:
   --force            Remove each settings file whole, settings of your own in it included.`;
 
@@ -127,7 +129,60 @@ async function previewRuns(current, key) {
   const port = Number(/^OTEL_EXPORTER_OTLP_ENDPOINT=http:\/\/127\.0\.0\.1:([0-9]+)$/m.exec(current.block ?? "")?.[1]);
   return Number.isInteger(port) && port > 0 && (await whoListens(port, key)) !== "none";
 }
+/**
+ * What a release keeps that the installed filter does not (`added`), and
+ * what it no longer keeps (`removed`), in the participants page's words:
+ * each service's spans, and the attributes. `unknown` when the installed
+ * filter is from before filters said what they keep.
+ *
+ * @param {any} installed the installed filter's `kept`
+ * @param {any} coming the release's (keptBy)
+ */
+export function keptChanges(installed, coming) {
+  if (installed === undefined || installed === null || typeof installed !== "object") return { unknown: true, added: [], removed: [] };
+  const beyond = (from, to) => [
+    ...Object.entries(to.services ?? {}).flatMap(([service, spans]) => {
+      const had = from.services?.[service];
+      return Array.isArray(had) ? spans.filter((span) => !had.includes(span)).map((span) => `${service}'s ${span} spans`) : [`${service}'s spans: ${spans.join(", ")}`];
+    }),
+    ...["resource", "span"].flatMap((kind) => Object.entries(to[kind] ?? {}).filter(([key]) => !Object.hasOwn(from[kind] ?? {}, key)).map(([key, about]) => (about ? `${key}: ${about}` : key))),
+  ];
+  return { unknown: false, added: beyond(installed, coming), removed: beyond(coming, installed) };
+}
+
+/**
+ * Joining again, what the release changes in what is kept, and the
+ * participant's agreement before it keeps more: asked on a terminal, given
+ * by --yes, and otherwise refused before anything changes. A first join
+ * asks nothing: running it after reading the page is the agreement.
+ */
+async function agreeToChanges() {
+  const installedFile = path.join(agentDirectory, "telemetry-transform.mjs");
+  if (!fs.existsSync(installedFile)) return;
+  let installed;
+  try {
+    installed = (await import(`${pathToFileURL(installedFile).href}?read=${Date.now()}`)).kept;
+  } catch {
+    installed = undefined;
+  }
+  const { unknown, added, removed } = keptChanges(installed, keptBy(readAllowlist(needStudy())));
+  const list = (lines) => lines.map((line) => `  - ${line}`).join("\n");
+  if (removed.length > 0) console.log(`This release no longer keeps:\n${list(removed)}`);
+  if (!unknown && added.length === 0) return;
+  const page = study?.page ? ` (${study.page})` : "";
+  console.log(unknown
+    ? `The agent installed here is from before agents said what they keep: the participants page${page} lists all that this release keeps.`
+    : `This release also keeps, as the participants page${page} says:\n${list(added)}`);
+  if (values.yes) return;
+  if (!process.stdin.isTTY) fail("Nothing was changed: run join --yes to agree to it.");
+  const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await prompt.question("Agree to it? [y/N] ");
+  prompt.close();
+  if (!/^y(es)?$/i.test(answer.trim())) fail("Nothing was changed: the agent keeps what it kept.");
+}
+
 const hostRestart = "Restart your agent host (Claude Code, Codex, OpenCode...) now: PLexus reads these settings when it starts, and images made before that restart send nothing until they are made again.";
+const samePort = "The tools already send to this agent's port: nothing to restart.";
 const mcpAlone = "Using MCP in an image of your own, without PLexus? Load MCP's Telemetry group from the repository MCP came from, evaluate `MCP useOpenTelemetryObservabilityByDefault` and save the image: the participants page says how.";
 
 /** Whether the agent answers on its port, within `wait` milliseconds. */
@@ -171,6 +226,7 @@ async function join() {
     const problem = unwritable(file);
     if (problem) fail(problem);
   }
+  await agreeToChanges();
   const earlier = readAgentConfig(agentDirectory);
   const earlierKey = readKey(agentDirectory);
   if (earlier && earlierKey && (await whoListens(earlier.port, earlierKey)) === "preview") fail("A preview runs in the agent's place. Stop it first.");
@@ -221,7 +277,7 @@ async function join() {
   } else if (!faked && !(await answers(port, readKey(agentDirectory), 5_000))) {
     console.log("The agent does not answer yet: run status in a moment.");
   }
-  console.log(hostRestart);
+  console.log(earlier?.port === port ? samePort : hostRestart);
   console.log(mcpAlone);
   console.log(`Agent: ${agentDirectory}`);
   const { node, lasts } = stableNode();
@@ -331,7 +387,10 @@ async function catalogLine(directory, state, config) {
     : config?.catalog ? "; no newer one asked for yet" : "; it asks for none, sending to another collector than its study's";
   const added = Object.entries(catalog.added ?? {}).filter(([, members]) => Array.isArray(members) && members.length > 0);
   const adds = added.length > 0 ? `\nIt adds to the package's lists: ${added.map(([name, members]) => `${name}: ${members.join(", ")}`).join("; ")}.` : "";
-  return `Catalog of the names kept: ${from}, of ${catalog.published}, read from ${releases}${asked}.${adds}`;
+  const newer = typeof catalog.newer?.name === "string" && typeof catalog.newer?.version === "string"
+    ? `\n${catalog.newer.name} ${catalog.newer.version} is out: run \`npx ${catalog.newer.name} join\` to see what it changes and agree to it. Until then, the agent keeps what it kept.`
+    : "";
+  return `Catalog of the names kept: ${from}, of ${catalog.published}, read from ${releases}${asked}.${adds}${newer}`;
 }
 
 /** What status says of an agent directory: its version, its port, who answers there, and how it has sent. */
@@ -479,6 +538,7 @@ export async function main(args, options = {}) {
       token: { type: "string" },
       force: { type: "boolean" },
       "no-service": { type: "boolean" },
+      yes: { type: "boolean" },
       study: { type: "string" },
       help: { type: "boolean", short: "h" },
     },

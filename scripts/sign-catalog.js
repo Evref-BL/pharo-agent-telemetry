@@ -71,7 +71,7 @@ if (values["new-key"]) {
   if (time === undefined) fail(`--published ${published} is not a UTC date of the form 2026-11-23T10:00:00Z.`);
   if (time > Date.now()) fail(`--published ${published} is in the future: an agent takes no catalog older than the one it has, so a catalog dated ahead keeps every later one out until then.`);
   const allowlist = readAllowlist(study);
-  const payload = catalogPayload(allowlist, published);
+  const payload = catalogPayload(allowlist, published, study);
   // The agents' own check: a member they would leave out is fixed here, not signed.
   const leftOut = catalogLeftOut(allowlist, payload);
   if (leftOut.length > 0) fail(`Not signed: the agents would leave out ${leftOut.join(", ")}.`);
@@ -79,7 +79,7 @@ if (values["new-key"]) {
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
   fs.writeFileSync(out, signed, { mode: 0o644 });
   const key = publicKeyOf(pem);
-  console.log(`Signed the catalog of ${published} into ${out}.`);
+  console.log(`Signed the catalog of ${published}, of ${study.name} ${study.version}, into ${out}. Deploy it once ${study.name} ${study.version} is on npm: the agents of an older release then tell their participants of it.`);
   if (catalogPublicKey !== undefined && catalogPublicKey !== key) console.log(`Note: this key's public key, ${key}, is not collector.catalogPublicKey in study.json: the agents will refuse this catalog.`);
 } else {
   fail("Usage: pharo-agent-telemetry sign-catalog [--study <directory>] --key <private key file> [--out <file>]\n       pharo-agent-telemetry sign-catalog [--study <directory>] --new-key <file outside the study>");

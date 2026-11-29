@@ -8,11 +8,11 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { participantsPage } from "../src/generate.js";
+import { keptBy, participantsPage } from "../src/generate.js";
 import { describeRequest, recoverPreview, startPreview } from "../src/preview.js";
 import { fakesMarker, installedDefinitions, serviceDefinition, serviceNames, stableNode } from "../src/service.js";
 import { everySettingsFile, readSettings, settingsBlock, settingsFiles, agentSettings } from "../src/settings.js";
-import { isStudyCollector, missingForJoin, studyCommand } from "../src/study.js";
+import { isStudyCollector, missingForJoin, readAllowlist, studyCommand } from "../src/study.js";
 import { allowlist, comparable, expectedSpans, filterFile, ruleFixtures, study, testKey, transformModule } from "./support.js";
 
 const { catalog: builtIn, filter } = transformModule;
@@ -369,7 +369,9 @@ test("a join the service manager refuses leaves nothing behind, and says why", {
 }));
 
 test("join writes where the desktop's tools read too, quiets the images, and makes PLexus forget it could not reach the agent", () => withHome(({ home, config, cli, settings }) => {
-  assert.equal(cli("join", "--endpoint", "https://c.test").status, 0);
+  const first = cli("join", "--endpoint", "https://c.test");
+  assert.equal(first.status, 0);
+  assert.match(first.stdout, /Restart your agent host/);
   const port = JSON.parse(fs.readFileSync(path.join(config, "pharo-agent-telemetry", "agent.json"), "utf8")).port;
   for (const file of [...Object.values(settings), path.join(home, ".config", "plexus", "otel.env"), path.join(home, ".config", "pharo-mcp", "otel.env")]) {
     assert.equal(readSettings(file)?.writer, "joined", file);
@@ -382,7 +384,9 @@ test("join writes where the desktop's tools read too, quiets the images, and mak
   const joined = cli("join", "--endpoint", "https://c.test");
   assert.equal(joined.status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(reachability, "utf8")), elsewhere);
-  assert.match(joined.stdout, /Restart your agent host/);
+  // Joining again on the same port, the tools already send to the agent.
+  assert.match(joined.stdout, /The tools already send to this agent's port: nothing to restart\./);
+  assert.doesNotMatch(joined.stdout, /Restart your agent host/);
   assert.match(joined.stdout, /MCP useOpenTelemetryObservabilityByDefault/);
 }));
 
@@ -605,6 +609,45 @@ test("status shows the catalog of names the agent filters with: its date, the re
   const status = cli("status").stdout;
   assert.match(status, /^Catalog of the names kept: from https:\/\/c\.test\/pharo-agent-telemetry\/catalog\.json, of 2030-01-01T00:00:00\.000Z, read from MCP v9\.0\.0; asked for a newer one 3 h ago: accepted\.$/m);
   assert.match(status, /^It adds to the package's lists: MCP tools: new_tool; project words: zzqx, ok2\.$/m);
+}));
+
+test("status says when the study has a newer release, and how to take it", () => withHome(({ cli, agent }) => {
+  assert.equal(cli("join", "--endpoint", "https://c.test").status, 0);
+  assert.doesNotMatch(cli("status").stdout, / is out: /);
+  fs.writeFileSync(path.join(agent, "state.json"), JSON.stringify({ started: new Date().toISOString(), received: {}, forwarded: {}, catalog: { published: builtIn.published, releases: builtIn.releases, from: "package", newer: { name: study.name, version: "99.0.0" } } }));
+  assert.ok(cli("status").stdout.includes(`\n${study.name} 99.0.0 is out: run \`npx ${study.name} join\` to see what it changes and agree to it. Until then, the agent keeps what it kept.\n`));
+}));
+
+test("joining again, join says what the release keeps that the installed filter did not, and asks before keeping more", () => withHome(({ cli, agent }) => {
+  assert.equal(cli("join", "--endpoint", "https://c.test").status, 0);
+  const file = path.join(agent, "telemetry-transform.mjs");
+  const release = fs.readFileSync(file, "utf8");
+  // The same release asks nothing.
+  const same = cli("join", "--endpoint", "https://c.test");
+  assert.equal(same.status, 0, same.stderr);
+  assert.doesNotMatch(same.stdout, /also keeps|no longer keeps/);
+  // An installed release that kept one attribute and one span less, and one attribute this one no longer keeps.
+  const coming = keptBy(readAllowlist(study));
+  const [attribute, about] = Object.entries(coming.span).at(-1);
+  const { [attribute]: _, ...span } = coming.span;
+  const spans = coming.services.plexus;
+  const older = { ...coming, services: { ...coming.services, plexus: spans.slice(0, -1) }, span: { ...span, "old.attribute": "Gone." } };
+  fs.writeFileSync(file, `export const kept = ${JSON.stringify(older)};\n`);
+  // Without a terminal and without --yes, nothing changes.
+  const refused = cli("join", "--endpoint", "https://c.test");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /^Nothing was changed: run join --yes to agree to it\.$/m);
+  assert.ok(refused.stdout.includes(`This release no longer keeps:\n  - old.attribute: Gone.\n`), refused.stdout);
+  assert.ok(refused.stdout.includes(`This release also keeps, as the participants page says:\n  - plexus's ${spans.at(-1)} spans\n  - ${attribute}: ${about}\n`), refused.stdout);
+  assert.equal(fs.readFileSync(file, "utf8"), `export const kept = ${JSON.stringify(older)};\n`);
+  const agreed = cli("join", "--endpoint", "https://c.test", "--yes");
+  assert.equal(agreed.status, 0, agreed.stderr);
+  assert.equal(fs.readFileSync(file, "utf8"), release);
+  // A filter from before filters said what they keep asks the same, pointing at the page.
+  fs.writeFileSync(file, "export const version = \"0.0.1\";\n");
+  const unknown = cli("join", "--endpoint", "https://c.test");
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stdout, /from before agents said what they keep: the participants page lists all that this release keeps\./);
 }));
 
 test("join refuses while a preview answers, and puts back what one that was killed left: a stale mark or a reused process id stops nothing", () => withHome(async ({ env, cli, settings, agent }) => {

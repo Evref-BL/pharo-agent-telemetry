@@ -21,6 +21,6 @@ if (catalogPublicKey === undefined) console.log("Note: collector.catalogPublicKe
 const allowlist = readAllowlist(study);
 // The catalog where the agents ask for it: catalogUrl, for the study's collector.
 const url = isStudyCollector(endpoint, study.collector.endpoint) && catalogUrl !== undefined ? catalogUrl : undefined;
-const results = await checkDeployment(endpoint, token, fetch, catalogPublicKey === undefined ? {} : { publicKey: catalogPublicKey, url, allowlist, sets: catalogPayload(allowlist, "").sets });
+const results = await checkDeployment(endpoint, token, fetch, catalogPublicKey === undefined ? {} : { publicKey: catalogPublicKey, url, allowlist, sets: catalogPayload(allowlist, "").sets, study: { name: study.name, version: study.version } });
 for (const { expectation, held, saw } of results) console.log(`${held ? "ok  " : "FAIL"}  ${expectation} (${saw})`);
 process.exit(results.every((result) => result.held) ? 0 : 1);

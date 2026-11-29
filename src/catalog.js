@@ -190,13 +190,22 @@ export function withCatalog(allowlist, catalog) {
  * The catalog the agents may add to their filter's sets from, as it is
  * signed and served: the form of catalog the rules read, a date, the
  * releases it was read from, and the sets that grow with them (the
- * allowlist's `grows`), as the collector's configuration is generated with.
+ * allowlist's `grows`), as the collector's configuration is generated with;
+ * and the study's release it is signed from, which tells an agent of an
+ * older one that a newer one is out.
  *
  * @param {any} allowlist the allowlist with the catalog's sets (readAllowlist)
  * @param {string} published when it was signed, as an ISO date
+ * @param {{ name: string, version: string }} [study] the study's package
  */
-export function catalogPayload(allowlist, published) {
-  return { schema: catalogSchema, published, releases: allowlist.releases, sets: Object.fromEntries(Object.keys(allowlist.grows).map((name) => [name, allowlist.sets[name]])) };
+export function catalogPayload(allowlist, published, study) {
+  return {
+    schema: catalogSchema,
+    published,
+    releases: allowlist.releases,
+    sets: Object.fromEntries(Object.keys(allowlist.grows).map((name) => [name, allowlist.sets[name]])),
+    ...(study ? { study: { name: study.name, version: study.version } } : {}),
+  };
 }
 
 /**

@@ -8,6 +8,7 @@
 // `join` copies this file into the agent's own directory as agent.mjs, with
 // the filter, its key and agent.json, and runs it as a per-user service, so
 // it imports nothing but Node's own modules and the filter.
+import { spawn } from "node:child_process";
 import { createHmac, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -394,7 +395,7 @@ export function sessionsText(sessions, now = Date.now()) {
 }
 
 /** The services the agent counts requests of by name; any other is "other". */
-/** Where the agent keeps the last catalog it accepted, signed as it came, and when it last asked for one. */
+/** Where the agent keeps the last catalog it accepted, signed as it came, when it last asked for one, and the newer release of its study it last told of. */
 export const signedCatalogFile = "catalog.json";
 
 /** The largest catalog read, how long the agent waits for one, and how often it asks. */
@@ -535,6 +536,83 @@ export function acceptCatalog(payload, inUse, refusal, now = Date.now()) {
   return { accepted: payload };
 }
 
+/** A version of the form 1.2.3, as its three numbers; undefined for any other, a prerelease's included. */
+const versionParts = (text) => (typeof text === "string" && /^[0-9]+\.[0-9]+\.[0-9]+$/.test(text) ? text.split(".").map(Number) : undefined);
+
+/** Whether version `a` is later than version `b`, both of the form 1.2.3. */
+function later(a, b) {
+  const [ours, theirs] = [versionParts(a), versionParts(b)];
+  if (ours === undefined || theirs === undefined) return false;
+  const differs = ours.findIndex((part, index) => part !== theirs[index]);
+  return differs !== -1 && ours[differs] > theirs[differs];
+}
+
+/**
+ * The newer release of its study a catalog whose signature holds names, or
+ * undefined: of the filter's own package, later than the filter's version,
+ * from a catalog dated no later than tomorrow. A catalog the filter cannot
+ * read still says it: a release that changes the catalog's form is one an
+ * older agent learns of from nothing else.
+ *
+ * @param {any} payload
+ * @param {{ packageName?: string, version?: string }} own the filter's module
+ * @returns {string | undefined} its version
+ */
+export function newerRelease(payload, own, now = Date.now()) {
+  const study = payload?.study;
+  if (typeof own.packageName !== "string" || study?.name !== own.packageName) return undefined;
+  if (!(Date.parse(payload?.published) <= now + catalogAhead)) return undefined;
+  return later(study?.version, own.version) ? study.version : undefined;
+}
+
+const appleScriptString = (text) => `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+const powerShellString = (text) => `'${text.replace(/'/g, "''")}'`;
+
+/**
+ * The command that shows a notification on this machine's desktop, or
+ * undefined where there is none: osascript on macOS, notify-send on Linux,
+ * a toast from Windows PowerShell on Windows.
+ *
+ * @param {string} title
+ * @param {string} text
+ * @returns {[string, string[]] | undefined}
+ */
+export function notificationCommand(title, text, platform = process.platform) {
+  if (platform === "darwin") return ["osascript", ["-e", `display notification ${appleScriptString(text)} with title ${appleScriptString(title)}`]];
+  if (platform === "linux") return ["notify-send", ["--app-name=pharo-agent-telemetry", title, text]];
+  if (platform !== "win32") return undefined;
+  const toast = [
+    "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null",
+    "$toast = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)",
+    "$texts = $toast.GetElementsByTagName('text')",
+    `$texts.Item(0).AppendChild($toast.CreateTextNode(${powerShellString(title)})) > $null`,
+    `$texts.Item(1).AppendChild($toast.CreateTextNode(${powerShellString(text)})) > $null`,
+    "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($toast))",
+  ].join("; ");
+  return ["powershell", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", toast]];
+}
+
+/** Shows a notification on this machine's desktop, best effort: a desktop that shows nothing still has `status`. */
+export function notifyDesktop(title, text) {
+  const command = notificationCommand(title, text);
+  if (command === undefined) return;
+  try {
+    const child = spawn(command[0], command[1], { stdio: "ignore", windowsHide: true, detached: process.platform !== "win32" });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // Nothing shown; status says it.
+  }
+}
+
+/** What the agent tells its participant of a newer release of their study. */
+export function releaseNotice(packageName, version) {
+  return {
+    title: `${packageName} ${version} is out`,
+    text: `Run "npx ${packageName} join" to see what it changes and agree to it. Until then, the agent keeps what it kept.`,
+  };
+}
+
 const counted = ["plexus", "pharo-mcp"];
 
 /** The service a resource names. */
@@ -584,11 +662,11 @@ function agentState(forwarder, now = Date.now, catalog = () => undefined) {
   };
 }
 
-/** The catalog kept in the agent's directory: the signed text it accepted last, and when it last asked. */
+/** The catalog kept in the agent's directory: the signed text it accepted last, when it last asked, and the newer release it last told of. */
 export function readSignedCatalog(directory) {
   try {
-    const { signed, checked } = JSON.parse(fs.readFileSync(path.join(directory, signedCatalogFile), "utf8"));
-    return { signed: typeof signed === "string" ? signed : undefined, checked: typeof checked === "string" ? checked : undefined };
+    const { signed, checked, told } = JSON.parse(fs.readFileSync(path.join(directory, signedCatalogFile), "utf8"));
+    return { signed: typeof signed === "string" ? signed : undefined, checked: typeof checked === "string" ? checked : undefined, told: typeof told === "string" ? told : undefined };
   } catch {
     return {};
   }
@@ -618,13 +696,16 @@ export function keptCatalog(directory, config, transform, now = Date.now()) {
  * Sending to its study's collector, it asks the collector's host for a
  * newer catalog at most once a day (`catalog` in agent.json), and filters
  * with the sets of one whose signature holds from then on, without a restart.
+ * When a catalog whose signature holds names a newer release of its study, it
+ * tells its participant once (`notify`), and status says it; it installs
+ * nothing.
  *
  * @param {string} directory
- * @param {{ catalogEvery?: number, now?: () => number }} [options]
+ * @param {{ catalogEvery?: number, now?: () => number, notify?: (title: string, text: string) => void }} [options]
  */
-export async function runAgent(directory, { catalogEvery: every = catalogEvery, now = Date.now } = {}) {
+export async function runAgent(directory, { catalogEvery: every = catalogEvery, now = Date.now, notify = notifyDesktop } = {}) {
   const { port, endpoint, token, catalog: source } = JSON.parse(fs.readFileSync(path.join(directory, "agent.json"), "utf8"));
-  const { filter, catalog: builtIn, catalogRefusal, catalogAdded } = await import(pathToFileURL(path.join(directory, "telemetry-transform.mjs")).href);
+  const { filter, catalog: builtIn, catalogRefusal, catalogAdded, packageName, version } = await import(pathToFileURL(path.join(directory, "telemetry-transform.mjs")).href);
   let secret;
   try {
     secret = fs.readFileSync(path.join(directory, "telemetry-transform.key"), "utf8").trim() || undefined;
@@ -637,7 +718,7 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
   const updates = typeof source?.url === "string" && !weak && builtIn !== undefined;
   // The catalog in use: the filter's own, until one the study signed and that is newer replaces it.
   let inUse = { published: builtIn?.published, releases: builtIn?.releases, from: "package" };
-  let { signed, checked } = updates ? readSignedCatalog(directory) : {};
+  let { signed, checked, told } = updates ? readSignedCatalog(directory) : {};
   let outcome = weak ? "none asked for: the public key is one anyone can sign for" : undefined;
   let transform = filter(secret, { sessions });
   const take = (text) => {
@@ -651,9 +732,22 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
     return undefined;
   };
   if (updates && signed !== undefined && take(signed) !== undefined) signed = undefined;
+  // A newer release of the study is told of once, whatever catalog named it: one the filter cannot read too.
+  const tell = (text) => {
+    const verified = verifyCatalog(text, source.publicKey);
+    const newer = "payload" in verified ? newerRelease(verified.payload, { packageName, version }, now()) : undefined;
+    if (newer === undefined || newer === told || (told !== undefined && later(told, newer))) return;
+    told = newer;
+    const { title, text: said } = releaseNotice(packageName, newer);
+    try {
+      notify(title, said);
+    } catch {
+      // Nothing shown; status says it.
+    }
+  };
   // A send's outcome is saved as a request's is, so status shows the last one whatever comes after.
   const forwarder = createForwarder({ endpoint, token, settled: () => changed() });
-  const state = agentState(forwarder, now, () => ({ ...inUse, ...(checked ? { checked } : {}), ...(outcome ? { outcome } : {}) }));
+  const state = agentState(forwarder, now, () => ({ ...inUse, ...(checked ? { checked } : {}), ...(outcome ? { outcome } : {}), ...(told !== undefined && later(told, version) ? { newer: { name: packageName, version: told } } : {}) }));
   let pending;
   const write = (name, text) => {
     const file = path.join(directory, name);
@@ -687,8 +781,9 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
       const refused = take(fetched.text);
       outcome = refused === undefined ? "accepted" : `refused: ${refused}`;
     }
+    if ("text" in fetched) tell(fetched.text);
     try {
-      write(signedCatalogFile, `${JSON.stringify({ checked, ...(signed ? { signed } : {}) })}\n`);
+      write(signedCatalogFile, `${JSON.stringify({ checked, ...(signed ? { signed } : {}), ...(told ? { told } : {}) })}\n`);
     } catch {
       // Asked again at the next start.
     }

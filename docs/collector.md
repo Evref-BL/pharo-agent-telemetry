@@ -68,10 +68,15 @@ npx @evref-bl/pharo-agent-telemetry sign-catalog --new-key <file outside the stu
 npx @evref-bl/pharo-agent-telemetry sign-catalog --key <that file>                    # each deployment
 ```
 
+The catalog names the study's release it is signed from, which is how the
+agents of an older release learn of a newer one and tell their participants.
+Deploy a release's catalog once that release is on npm, so that `join`
+finds it.
+
 From anywhere, check what participants rely on: the token is required,
 nothing but `/v1/traces` and the catalog is served, a span is taken, and,
-once `catalogPublicKey` is set, the catalog is signed by its key and holds
-this checkout's sets. The span it sends is of no service the allowlist lists, so the
+once `catalogPublicKey` is set, the catalog is signed by its key, holds
+this checkout's sets and names its release. The span it sends is of no service the allowlist lists, so the
 collector keeps nothing of it.
 
 ```sh

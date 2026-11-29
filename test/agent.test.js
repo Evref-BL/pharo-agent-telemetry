@@ -11,7 +11,7 @@ import test from "node:test";
 import zlib from "node:zlib";
 import { generateKeyPairSync } from "node:crypto";
 import {
-  acceptCatalog, backoff, bodyCap, catalogCap, createForwarder, fetchCatalog, healthPath, identify, newerRelease, notificationCommand, proof, queueCap, readSessions, releaseNotice, runAgent, sendCap,
+  acceptCatalog, agentState, backoff, bodyCap, clientNames, catalogCap, createForwarder, fetchCatalog, healthPath, identify, newerRelease, notificationCommand, proof, queueCap, readSessions, releaseNotice, runAgent, sendCap,
   sessionsText, signedCatalogFile, startAgent, stopAgent, stopPath, verifyCatalog, whoListens,
 } from "../src/agent.js";
 import { catalogPayload, publicKeyOf, signCatalog } from "../src/catalog.js";
@@ -678,3 +678,41 @@ test("the agent tells of a newer release of its study once, from a catalog its f
     fs.rmSync(directory, { recursive: true, force: true });
   }
 })));
+
+test("the state names the clients the filter kept as _OTHER: a few, the start of each, as text that shows as written", () => {
+  const forwarder = { counts: {}, closedUntil: 0 };
+  assert.equal("unknownClients" in JSON.parse(agentState(forwarder).text()), false);
+  const state = agentState(forwarder);
+  state.unknownClient("a-script");
+  state.unknownClient("a-script");
+  state.unknownClient("\u001b[31mred\u202e");
+  state.unknownClient("x".repeat(500));
+  for (let index = 0; index < clientNames.names; index += 1) state.unknownClient(`name ${index}`);
+  const { unknownClients } = JSON.parse(state.text());
+  assert.equal(unknownClients.spans["a-script"], 2);
+  assert.equal(unknownClients.spans["?[31mred?"], 1);
+  assert.equal(unknownClients.spans["x".repeat(clientNames.length)], 1);
+  assert.equal(Object.keys(unknownClients.spans).length, clientNames.names);
+  assert.equal(unknownClients.otherNames, 3);
+});
+
+test("the agent says in its state the names of the clients its filter kept as _OTHER", () => withCollector(async ({ endpoint }) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pat-agent-clients-"));
+  const port = await freePort();
+  let running;
+  try {
+    installAgent(directory, { port, endpoint, token: "t0ken" }, packagedFiles(study));
+    fs.writeFileSync(path.join(directory, "telemetry-transform.key"), `${testKey}\n`);
+    running = runAgent(directory);
+    for (let attempt = 0; attempt < 100 && (await whoListens(port, testKey, 200)) !== "agent"; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    const [clients] = ruleFixtures().filter(({ name }) => name === "clients");
+    assert.equal((await post(`http://127.0.0.1:${port}/v1/traces`, JSON.stringify(clients.request))).status, 200);
+    assert.equal(await stopAgent(port, testKey), true);
+    await running;
+    const state = JSON.parse(fs.readFileSync(path.join(directory, "state.json"), "utf8"));
+    assert.deepEqual(state.unknownClients, { spans: { "Acme Internal Copilot for Alice Smith": 1, "cursor-vscode (via mcp-remote 0.1.31)": 1, "Claude Code": 1 } });
+  } finally {
+    await stopAgent(port, testKey).catch(() => false);
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}));

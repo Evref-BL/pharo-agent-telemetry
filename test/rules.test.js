@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
-import { compile, createTransform, filterVersionKey, offsetKey, sessionMemory, sessionOffsets, transformTraces } from "../src/rules.js";
+import { clientKeys, compile, createTransform, filterVersionKey, offsetKey, sessionMemory, sessionOffsets, transformTraces } from "../src/rules.js";
 import { allowlist, comparable, expectedSpans, filterFile, ruleFixtures, testKey, transformModule } from "./support.js";
 
 const { filter } = transformModule;
@@ -160,4 +160,25 @@ test("the agent stamps its filter's version on each resource it keeps, over any 
   assert.deepEqual(new Set(stamped), new Set(["1.2.3"]));
   // An allowlist that does not list it keeps none, the tool's included.
   assert.deepEqual(new Set(versions(createTransform(allowlist, testKey, { offsets: false, filterVersion: "1.2.3" })("traces", request))), new Set([undefined]));
+});
+
+test("the filter tells, of each span it returns, the names of its client it keeps as _OTHER, masked where values are", () => {
+  const [fixture] = ruleFixtures().filter(({ name }) => name === "clients");
+  const told = [];
+  const kept = filter(testKey, { offsets: false, unknownClient: (name) => told.push(name) })("traces", fixture.request);
+  const others = comparable([kept]).filter(({ attributes }) => clientKeys.some((key) => attributes[key] === "_OTHER"));
+  assert.ok(others.length > 0);
+  assert.deepEqual(told, ["Acme Internal Copilot for Alice Smith", "cursor-vscode (via mcp-remote 0.1.31)", "Claude Code"]);
+  assert.equal(told.length, others.length);
+  // A name that holds an email is told masked; a span the rules drop, and a request that is not one, tell nothing.
+  const [resource] = structuredClone(fixture.request).resourceSpans;
+  const [span] = resource.scopeSpans[0].spans;
+  const named = (spanId, client, changes = {}) => ({ ...span, spanId, ...changes, attributes: span.attributes.map((each) => (each.key === "pharo.mcp.client.name" ? { key: each.key, value: { stringValue: client } } : each)) });
+  resource.scopeSpans[0].spans = [named("cccccccccccc0c01", "alice@example.com"), named("cccccccccccc0c02", "a-script", { name: "not one of ours" })];
+  told.length = 0;
+  filter(testKey, { offsets: false, unknownClient: (name) => told.push(name) })("traces", { resourceSpans: [resource] });
+  assert.deepEqual(told, ["****"]);
+  told.length = 0;
+  filter(testKey, { unknownClient: (name) => told.push(name) })("traces", { resourceSpans: "x" });
+  assert.deepEqual(told, []);
 });

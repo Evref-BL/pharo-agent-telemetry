@@ -43,9 +43,17 @@ nothing. The agent answers `/pharo-agent-telemetry/health` with an HMAC of a
 challenge by its key, so `status` tells the agent from another program on its
 port, and stops on a request that proves the key, as `preview`, `join` and
 `leave` ask (on Windows, ending its task leaves node running). It writes what
-it received, how many spans of each tool its filter kept, and what it sent
+it received, how many spans of each tool its filter kept, the client names
+the allowlist does not know and the filter kept as `_OTHER`, and what it sent
 to `state.json`, which `status` shows: a tool whose spans the filter drops
-shows there.
+shows there, and so does a script that calls the tools as an MCP client.
+
+Every process of the tools reads the settings files `join` writes, whoever
+starts it, so the runs of a script, a test or an evaluation join as the agent
+host's do. A run started with `XDG_CONFIG_HOME` set to the absolute path of an
+empty directory finds no settings, and neither do the images it starts; an
+image already running sends as it was started. `OTEL_*` variables cannot keep
+a run out, since a settings file that gives any replaces them all.
 
 `join --no-service` installs no service: the agent runs only while
 `npx <the study's package> agent` does, as where the service manager

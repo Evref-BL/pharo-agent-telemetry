@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
-import { clientKeys, compile, createTransform, filterVersionKey, offsetKey, sessionMemory, sessionOffsets, transformTraces } from "../src/rules.js";
+import { clientKeys, compile, createTransform, filterVersionKey, offsetKey, participantFacts, participantKeys, participantMemory, sessionMemory, sessionOffsets, transformTraces } from "../src/rules.js";
 import { allowlist, comparable, expectedSpans, filterFile, ruleFixtures, testKey, transformModule } from "./support.js";
 
 const { filter } = transformModule;
@@ -37,9 +37,10 @@ test("the filter as the agent installs it reads its key from beside it, and send
     fs.writeFileSync(path.join(keyed, "telemetry-transform.key"), `${testKey}\n`);
     const { default: installed } = await import(pathToFileURL(path.join(keyed, "telemetry-transform.mjs")).href);
     const kept = comparable([installed("traces", fixture.request)]);
-    // As installed, it gives each span with a session its place there.
+    // As installed, it gives each span with a session its place there, and what it says of its participant.
     assert.ok(kept.every((span) => !("session.id" in span.attributes) || Number.isInteger(span.attributes[offsetKey])));
-    for (const span of kept) delete span.attributes[offsetKey];
+    assert.ok(kept.every((span) => !("session.id" in span.attributes) || span.attributes[participantKeys.first] === true));
+    for (const span of kept) for (const key of [offsetKey, ...Object.values(participantKeys)]) delete span.attributes[key];
     assert.deepEqual(kept, expectedSpans(fixture));
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
@@ -94,6 +95,41 @@ test("the agent gives each span its place in its session, in milliseconds from t
   const sent = oneSpan("plexus");
   sent.resourceSpans[0].scopeSpans[0].spans[0].attributes.push({ key: offsetKey, value: { intValue: "42" } });
   assert.equal(offset(sent), undefined);
+});
+
+test("the agent says of each session's participant, once, its weeks since the agent first ran, its sessions of the last seven days, and whether it is the week's first", () => {
+  const participant = { since: 1763630000000 - 3 * 604_800_000, sessions: new Map() };
+  const installed = createTransform(allowlist, testKey, { participant });
+  const facts = (request) => {
+    const kept = installed("traces", request);
+    return Object.fromEntries(Object.entries(participantKeys).map(([name, key]) => [name, attribute(kept, key)]));
+  };
+  // Thursday 20 November 2025, three weeks after the agent first ran.
+  assert.deepEqual(facts(oneSpan("pharo-mcp", { session: "a" })), { weeks: { intValue: "3" }, recent: { intValue: "1" }, first: { boolValue: true } });
+  // A later span of the session says what its first said.
+  assert.deepEqual(facts(oneSpan("pharo-mcp", { session: "a", start: "1763640000000000000", spanId: "cccccccccccc0002" })), { weeks: { intValue: "3" }, recent: { intValue: "1" }, first: { boolValue: true } });
+  // Another session an hour later, in the same week: the second of the week.
+  assert.deepEqual(facts(oneSpan("plexus", { session: "b", start: "1763633600000000000" })), { weeks: { intValue: "3" }, recent: { intValue: "2" }, first: { boolValue: false } });
+  // Eight days later: the two others are past the seven days, and it is the first of its week.
+  assert.deepEqual(facts(oneSpan("pharo-mcp", { session: "c", start: "1764321200000000000" })), { weeks: { intValue: "4" }, recent: { intValue: "1" }, first: { boolValue: true } });
+  assert.equal(participant.sessions.size, 1);
+  // Without a session, nothing: and what a tool made up is not the agent's.
+  const sent = oneSpan("plexus");
+  sent.resourceSpans[0].scopeSpans[0].spans[0].attributes.push({ key: participantKeys.first, value: { boolValue: false } });
+  assert.deepEqual(facts(sent), { weeks: undefined, recent: undefined, first: undefined });
+  const made = oneSpan("plexus", { session: "c", start: "1764321200000000000" });
+  made.resourceSpans[0].scopeSpans[0].spans[0].attributes.push({ key: participantKeys.first, value: { boolValue: false } });
+  assert.deepEqual(facts(made).first, { boolValue: true });
+});
+
+test("the agent remembers the sessions of the last seven days, up to a cap, the oldest forgotten first", () => {
+  const participant = { since: 0, sessions: new Map() };
+  const say = participantFacts(participant);
+  const start = 1763630000000;
+  for (let index = 0; index < participantMemory.sessions + 10; index += 1) say(`s${index}`, BigInt(start + index) * 1_000_000n);
+  assert.equal(participant.sessions.size, participantMemory.sessions);
+  assert.equal(participant.sessions.has("s0"), false);
+  assert.equal(say("next", BigInt(start + 20_000) * 1_000_000n).recent, participantMemory.sessions);
 });
 
 test("a session id and the ids of its spans hash within the session and the week: the same trace context links no two sessions", () => {

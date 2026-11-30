@@ -34,7 +34,7 @@ export const keyFile = "telemetry-transform.key";
 export const stateFile = "state.json";
 
 /** The files the agent writes in its directory as it runs, which leave removes with the others. */
-export const agentFiles = [stateFile, "sessions.json", "catalog.json", "preview.json"];
+export const agentFiles = [stateFile, "sessions.json", "participant.json", "catalog.json", "preview.json"];
 
 const validKey = (text) => /^[0-9a-f]{32,128}$/.test((text ?? "").trim());
 

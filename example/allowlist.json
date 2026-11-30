@@ -83,7 +83,10 @@
     "pharo.mcp.error.schema.paths": {"about": "Where in the tool's input they broke them.", "from": ["pharo-mcp"], "type": "string[]", "pattern": "JSON pointer", "words": "pointer", "max": 8, "name": true},
     "pharo.mcp.exception.type": {"about": "The nearest Pharo or MCP class of an exception.", "from": ["pharo-mcp"], "type": "string", "values": ["MCP exception classes"], "otherwise": "_OTHER"},
     "span.duration_ms": {"about": "How long the span took, in whole milliseconds, kept since its times are not.", "type": "double", "min": 0, "whole": true},
-    "pharo_agent_telemetry.session.offset_ms": {"about": "When the span started, in milliseconds after the first span of its session the agent on your machine saw (negative when it saw a later one first): the order of a session's calls, never a time of day.", "type": "int"}
+    "pharo_agent_telemetry.session.offset_ms": {"about": "When the span started, in milliseconds after the first span of its session the agent on your machine saw (negative when it saw a later one first): the order of a session's calls, never a time of day.", "type": "int"},
+    "pharo_agent_telemetry.participant.weeks": {"about": "How many whole weeks before its session started the agent on your machine first ran after you joined.", "type": "int", "min": 0},
+    "pharo_agent_telemetry.participant.recent_sessions": {"about": "How many sessions the agent on your machine saw start in the seven days up to this one, this one included.", "type": "int", "min": 1},
+    "pharo_agent_telemetry.participant.first_of_week": {"about": "Whether this session is the first the agent on your machine saw start in its week: one session a week of each participant has it, so they count the participants of a week without telling them apart.", "type": "bool"}
   },
   "blockedValues": {
     "a home directory path": "(?is)^.*(/Users/|/home/|[A-Z]:\\\\Users\\\\).*$",

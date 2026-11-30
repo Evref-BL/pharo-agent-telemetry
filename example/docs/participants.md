@@ -15,6 +15,12 @@ and hold no token: the agent alone knows the collector. PLexus, the images it
 starts, and an image you start yourself once it is set up as "With MCP alone"
 says, all send to the agent.
 
+To say what it says of you (`pharo_agent_telemetry.participant.weeks`, `pharo_agent_telemetry.participant.recent_sessions` and `pharo_agent_telemetry.participant.first_of_week`), the agent keeps, in
+`participant.json` beside it, when it first ran after you joined, and the
+sessions it saw start in the last seven days, by the hash of their ids, with
+what it said of each. That file never leaves your machine, and `leave`
+deletes it.
+
 The collector applies the same rules again to whatever arrives, and drops
 what they do not keep. Both are made from one list, and so is this page.
 
@@ -69,6 +75,9 @@ Of each span, only this is kept:
   `span.duration_ms`, and, for a span with a session, when it started in
   milliseconds after the first span of that session the agent saw, as
   `pharo_agent_telemetry.session.offset_ms`;
+- for a span with a session, what the agent says of you, said once for the
+  session, at the first span of it the agent saw: `pharo_agent_telemetry.participant.weeks`, `pharo_agent_telemetry.participant.recent_sessions` and `pharo_agent_telemetry.participant.first_of_week`, as the
+  table below keeps them;
 - the attributes below, from the tools named, each only in the shape given: a
   value of any other shape is dropped, or replaced as the table says.
 
@@ -152,6 +161,9 @@ What happened:
 | `pharo.mcp.exception.type` | pharo-mcp | The nearest Pharo or MCP class of an exception. | one of the MCP exception classes, else `_OTHER` |
 | `span.duration_ms` | plexus, pharo-mcp | How long the span took, in whole milliseconds, kept since its times are not. | a whole number from 0 |
 | `pharo_agent_telemetry.session.offset_ms` | plexus, pharo-mcp | When the span started, in milliseconds after the first span of its session the agent on your machine saw (negative when it saw a later one first): the order of a session's calls, never a time of day. | a whole number |
+| `pharo_agent_telemetry.participant.weeks` | plexus, pharo-mcp | How many whole weeks before its session started the agent on your machine first ran after you joined. | a whole number from 0 |
+| `pharo_agent_telemetry.participant.recent_sessions` | plexus, pharo-mcp | How many sessions the agent on your machine saw start in the seven days up to this one, this one included. | a whole number from 1 |
+| `pharo_agent_telemetry.participant.first_of_week` | plexus, pharo-mcp | Whether this session is the first the agent on your machine saw start in its week: one session a week of each participant has it, so they count the participants of a week without telling them apart. | true or false |
 
 The closed sets the table names, the tools each project publishes among them:
 
@@ -197,7 +209,8 @@ person's sessions apart from the others'. Someone who already knew that a
 person runs that combination could tell which sessions are theirs, and learn
 from them only how that person used the tools. The agent host's and
 Pharo's versions are kept to major and minor, and Node's to major, so that
-such combinations are rarer.
+such combinations are rarer. What the agent says of you (`pharo_agent_telemetry.participant.weeks`, `pharo_agent_telemetry.participant.recent_sessions` and `pharo_agent_telemetry.participant.first_of_week`)
+adds to that setup, in the shape the table gives it.
 
 One thing about you does reach the server, as it reaches any server you
 connect to: your IP address, so that the connection can be made. The proxy in

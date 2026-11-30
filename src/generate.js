@@ -3,7 +3,7 @@
 // machine, the collector's configuration, which applies the same rules again
 // in OTTL, and the participants page.
 import {
-  compile, forwardedKey, kinds, longestMilliseconds, masked, offsetKey, originKey, sessionKey, toolCall, toolKey, wordBoundaries,
+  compile, forwardedKey, kinds, longestMilliseconds, masked, offsetKey, originKey, participantKeys, sessionKey, toolCall, toolKey, wordBoundaries,
 } from "./rules.js";
 import { keyFile } from "./install.js";
 import fs from "node:fs";
@@ -240,6 +240,8 @@ export function ruleStatements(allowlist) {
     ...besideStatements(rules.span),
     ...nameStatements(rules, spanService),
     `delete_key(attributes, ${quoted(offsetKey)}) where attributes[${quoted(sessionKey)}] == nil`,
+    ...Object.values(participantKeys).filter((key) => rules.span.some((spec) => spec.key === key))
+      .map((key) => `delete_key(attributes, ${quoted(key)}) where attributes[${quoted(sessionKey)}] == nil`),
     `set(name, Concat([${quoted(toolCall)}, attributes[${quoted(toolKey)}]], " ")) where IsMatch(name, ${quoted(`^${toolCall}(?: [\\s\\S]*)?$`)}) and IsString(attributes[${quoted(toolKey)}])`,
     `set(name, ${quoted(toolCall)}) where IsMatch(name, ${quoted(`^${toolCall} `)}) and attributes[${quoted(toolKey)}] == nil`,
     'set(attributes["span.duration_ms"], Double(Milliseconds(end_time - start_time))) where end_time_unix_nano > start_time_unix_nano',
@@ -597,6 +599,8 @@ export function participantsPage(allowlist, study) {
   const vocabularySize = new Set(allowlist.vocabulary.flatMap((name) => allowlist.sets[name])).size;
   const mcpScope = allowlist.services["pharo-mcp"]?.scope;
   const serviceNames = { plexus: "PLexus's", "pharo-mcp": "MCP's" };
+  const described = Object.values(participantKeys).filter((key) => Object.hasOwn(allowlist.span, key)).map(code);
+  const describedList = described.length > 1 ? `${described.slice(0, -1).join(", ")} and ${described.at(-1)}` : described[0];
   const kept = Object.keys(allowlist.services).map((name) => serviceNames[name]).join(" and ");
   const growing = Object.keys(allowlist.grows ?? {}).join(", ");
   const releases = Object.entries(allowlist.releases ?? {}).map(([project, release]) => `${project} ${release}`).join(", ");
@@ -626,7 +630,13 @@ service of your user account, listens on a port of your own machine
 and sends that to the collector. The tools' settings point them at the agent
 and hold no token: the agent alone knows the collector. PLexus, the images it
 starts, and an image you start yourself once it is set up as "With MCP alone"
-says, all send to the agent.
+says, all send to the agent.${described.length === 0 ? "" : `
+
+To say what it says of you (${describedList}), the agent keeps, in
+\`participant.json\` beside it, when it first ran after you joined, and the
+sessions it saw start in the last seven days, by the hash of their ids, with
+what it said of each. That file never leaves your machine, and \`leave\`
+deletes it.`}
 
 The collector applies the same rules again to whatever arrives, and drops
 what they do not keep. Both are made from one list, and so is this page.
@@ -680,7 +690,10 @@ Of each span, only this is kept:
   end time set to the same, how long it took, in whole milliseconds, as
   \`span.duration_ms\`, and, for a span with a session, when it started in
   milliseconds after the first span of that session the agent saw, as
-  \`pharo_agent_telemetry.session.offset_ms\`;
+  \`pharo_agent_telemetry.session.offset_ms\`;${described.length === 0 ? "" : `
+- for a span with a session, what the agent says of you, said once for the
+  session, at the first span of it the agent saw: ${describedList}, as the
+  table below keeps them;`}
 - the attributes below, from the tools named, each only in the shape given: a
   value of any other shape is dropped, or replaced as the table says.
 
@@ -759,7 +772,8 @@ person's sessions apart from the others'. Someone who already knew that a
 person runs that combination could tell which sessions are theirs, and learn
 from them only how that person used the tools. The agent host's and
 Pharo's versions are kept to major and minor, and Node's to major, so that
-such combinations are rarer.
+such combinations are rarer.${described.length === 0 ? "" : ` What the agent says of you (${describedList})
+adds to that setup, in the shape the table gives it.`}
 
 One thing about you does reach the server, as it reaches any server you
 connect to: your IP address, so that the connection can be made. The proxy in
@@ -804,7 +818,7 @@ your data protection authority: ${text.authority.trim()}` : ""}
 
 ## Joining and leaving
 
-With Node 22.15 or later:
+${text.eligibility ? `${text.eligibility.trim()}\n\n` : ""}With Node 22.15 or later:
 
 \`\`\`sh
 ${npx} preview   # see what would be sent, sending nothing

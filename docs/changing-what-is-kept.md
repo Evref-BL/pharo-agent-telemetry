@@ -9,7 +9,14 @@ collector, run in Docker, too, which also gets a span carrying everything the
 allowlist forbids. An allowlist that lists the resource attribute
 `pharo_agent_telemetry.filter.version` has the agent stamp each span with
 the study's version, in place of any a tool sent, so a span without it was
-kept by an older filter. A tool that starts sending an attribute needs it here
+kept by an older filter. One that lists the span attributes
+`pharo_agent_telemetry.participant.weeks`, `.recent_sessions` or
+`.first_of_week` has the agent say, of each span with a session, the whole
+weeks since it first ran after `join`, the sessions it saw start in the seven
+days up to that one's start (that one included), and whether that session is
+the first it saw start in its week, in the shape the allowlist gives them
+(`buckets` for bands). The agent remembers what it needs in `participant.json`
+beside it; the collector, which cannot know them, keeps those that arrive. A tool that starts sending an attribute needs it here
 too, or both drop it: run a session with `preview`, or against a local
 collector and `audit` its archive, to see what arrives.
 

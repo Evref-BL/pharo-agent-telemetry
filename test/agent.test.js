@@ -11,12 +11,12 @@ import test from "node:test";
 import zlib from "node:zlib";
 import { generateKeyPairSync } from "node:crypto";
 import {
-  acceptCatalog, agentState, backoff, bodyCap, clientNames, catalogCap, createForwarder, fetchCatalog, healthPath, identify, newerRelease, notificationCommand, proof, queueCap, readSessions, releaseNotice, runAgent, sendCap,
+  acceptCatalog, agentState, backoff, bodyCap, clientNames, catalogCap, createForwarder, fetchCatalog, healthPath, identify, newerRelease, notificationCommand, proof, queueCap, participantText, readParticipant, readSessions, releaseNotice, runAgent, sendCap,
   sessionsText, signedCatalogFile, startAgent, stopAgent, stopPath, verifyCatalog, whoListens,
 } from "../src/agent.js";
 import { catalogPayload, publicKeyOf, signCatalog } from "../src/catalog.js";
 import { freePort, installAgent, packagedFiles } from "../src/install.js";
-import { offsetKey } from "../src/rules.js";
+import { offsetKey, participantKeys } from "../src/rules.js";
 import { allowlist, study, transformModule } from "./support.js";
 import { comparable, expectedSpans, ruleFixtures, testKey } from "./support.js";
 
@@ -280,14 +280,20 @@ test("run from the files join copies, the agent sends what it keeps to the colle
     assert.ok(sessions.size > 0);
     for (const session of sessions.keys()) assert.match(session, /^[0-9a-f]{32}$/);
     assert.equal(fs.statSync(path.join(directory, "sessions.json")).mode & 0o777, 0o600);
+    // So does what it says of its participant: when it first ran, and the sessions it saw start in the last seven days, which the fixture's are not.
+    const participant = JSON.parse(fs.readFileSync(path.join(directory, "participant.json"), "utf8"));
+    assert.ok(Number.isSafeInteger(participant.since) && participant.since <= Date.now());
+    assert.deepEqual(participant.sessions, []);
+    assert.equal(fs.statSync(path.join(directory, "participant.json")).mode & 0o777, 0o600);
     assert.equal(fs.statSync(path.join(directory, "state.json")).mode & 0o777, 0o600);
     assert.equal(received.length, 1);
     assert.equal(received[0].headers.authorization, "Bearer t0ken");
     const sent = comparable([JSON.parse(received[0].body)]);
-    // The agent adds each span's place in its session, which the fixture leaves out.
+    // The agent adds each span's place in its session, and what it says of its participant, which the fixture leaves out.
     for (const span of sent.filter(({ attributes }) => attributes["session.id"] !== undefined)) {
       assert.ok(Number.isInteger(span.attributes[offsetKey]));
-      delete span.attributes[offsetKey];
+      assert.equal(span.attributes[participantKeys.weeks], 0);
+      for (const key of [offsetKey, ...Object.values(participantKeys)]) delete span.attributes[key];
     }
     assert.deepEqual(sent, expectedSpans(fixture));
     assert.equal(received[0].body.includes("4bf92f3577b34da6a3ce929d0e0e4736"), false);
@@ -413,6 +419,24 @@ test("a stop is never asked of a port where the agent does not prove its key, an
   assert.equal(await stopAgent(port, testKey, 1_000), false);
   stopped.abort();
   await closed;
+});
+
+test("what the agent says of its participant outlives it: when it first ran, and the sessions of the last seven days", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pat-participant-"));
+  try {
+    const file = path.join(directory, "participant.json");
+    const now = 1763630000000;
+    // Without the file, this run is the first.
+    assert.deepEqual(readParticipant(file, now), { since: now, sessions: new Map() });
+    const participant = { since: now - 1_000, sessions: new Map([["old", { start: now - 8 * 86_400_000, weeks: 0, recent: 1, first: true }], ["new", { start: now - 10, weeks: 2, recent: 3, first: false }]]) };
+    fs.writeFileSync(file, participantText(participant, now));
+    assert.deepEqual(readParticipant(file, now), { since: now - 1_000, sessions: new Map([["new", { start: now - 10, weeks: 2, recent: 3, first: false }]]) });
+    // A since in the future, or an entry of another shape, is not taken.
+    fs.writeFileSync(file, JSON.stringify({ since: now + 1, sessions: [["x", now, 0, 1, "yes"], ["y", now, 0, 1, true]] }));
+    assert.deepEqual(readParticipant(file, now), { since: now, sessions: new Map([["y", { start: now, weeks: 0, recent: 1, first: true }]]) });
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("the sessions remembered are those of the last hour, in the order of their last span", () => {

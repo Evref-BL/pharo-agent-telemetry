@@ -53,6 +53,9 @@ const sameProof = (given, expected) => typeof given === "string" && given.length
 /** Where the agent keeps the first span of each session it saw, across its restarts. */
 export const sessionsFile = "sessions.json";
 
+/** Where the agent keeps what it says of its participant: when it first ran, and the sessions it saw start in the last seven days. */
+export const participantFile = "participant.json";
+
 /** The file the agent says in what it received and sent, beside its settings. */
 export const stateFile = "state.json";
 
@@ -394,6 +397,40 @@ export function sessionsText(sessions, now = Date.now()) {
   return JSON.stringify([...sessions].filter(([, { seen }]) => now - seen <= sessionIdle).map(([session, { first, seen }]) => [session, String(first), seen]));
 }
 
+/** How long the agent remembers a session it saw start, for what it says of its participant, as the filter does. */
+const participantWindow = 7 * 86_400_000;
+
+/**
+ * What the agent kept of its participant in an earlier run: when it first
+ * ran, and the sessions it saw start in the last seven days, by hashed id,
+ * with what it said of each. Without the file, this run is the first.
+ *
+ * @param {string} file
+ * @returns {{ since: number, sessions: Map<string, { start: number, weeks: number, recent: number, first: boolean }> }}
+ */
+export function readParticipant(file, now = Date.now()) {
+  const participant = { since: now, sessions: new Map() };
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (Number.isSafeInteger(saved?.since) && saved.since <= now) participant.since = saved.since;
+    for (const entry of Array.isArray(saved?.sessions) ? saved.sessions : []) {
+      const [session, start, weeks, recent, first] = Array.isArray(entry) ? entry : [];
+      if (typeof session === "string" && [start, weeks, recent].every(Number.isSafeInteger) && typeof first === "boolean" && now - start <= participantWindow) {
+        participant.sessions.set(session, { start, weeks, recent, first });
+      }
+    }
+  } catch {
+    // None yet: the agent's first run since join.
+  }
+  return participant;
+}
+
+/** What the agent keeps of its participant, as readParticipant reads it. */
+export function participantText(participant, now = Date.now()) {
+  const sessions = [...participant.sessions].filter(([, { start }]) => now - start <= participantWindow);
+  return JSON.stringify({ since: participant.since, sessions: sessions.map(([session, { start, weeks, recent, first }]) => [session, start, weeks, recent, first]) });
+}
+
 /** The services the agent counts requests of by name; any other is "other". */
 /** Where the agent keeps the last catalog it accepted, signed as it came, when it last asked for one, and the newer release of its study it last told of. */
 export const signedCatalogFile = "catalog.json";
@@ -727,6 +764,7 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
     secret = undefined;
   }
   const sessions = readSessions(path.join(directory, sessionsFile));
+  const participant = readParticipant(path.join(directory, participantFile), now());
   // A key anyone could sign for takes no catalog: the filter's own stays.
   const weak = source !== undefined && weakPublicKey(source.publicKey);
   const updates = typeof source?.url === "string" && !weak && builtIn !== undefined;
@@ -736,13 +774,13 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
   let outcome = weak ? "none asked for: the public key is one anyone can sign for" : undefined;
   // The state, made below, counts the client names the filter keeps as _OTHER.
   const unknownClient = (name) => state.unknownClient(name);
-  let transform = filter(secret, { sessions, unknownClient });
+  let transform = filter(secret, { sessions, participant, unknownClient });
   const take = (text) => {
     const verified = verifyCatalog(text, source.publicKey);
     if ("refused" in verified) return verified.refused;
     const decided = acceptCatalog(verified.payload, inUse, catalogRefusal, now());
     if ("refused" in decided) return decided.refused;
-    transform = filter(secret, { sessions, catalog: decided.accepted, unknownClient });
+    transform = filter(secret, { sessions, participant, catalog: decided.accepted, unknownClient });
     inUse = { published: decided.accepted.published, releases: decided.accepted.releases, from: source.url, added: catalogAdded?.(decided.accepted) ?? {} };
     signed = text;
     return undefined;
@@ -775,8 +813,9 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
     try {
       write(stateFile, state.text());
       write(sessionsFile, sessionsText(sessions));
+      write(participantFile, participantText(participant, now()));
     } catch {
-      // A state not written is a state not shown, and offsets that start again: nothing else depends on it.
+      // A state not written is a state not shown, and offsets and what is said of the participant that start again: nothing else depends on it.
     }
   };
   const changed = () => {

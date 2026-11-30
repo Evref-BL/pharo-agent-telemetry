@@ -34,7 +34,7 @@ import { withCatalog } from "./catalog.js";
  * @property {string} version its package's version
  * @property {string | undefined} page where participants read its participants page
  * @property {Collector} collector
- * @property {{ purpose: string, why: string, retention: string, authority?: string, publication?: string }} text what the participants page says of it alone; authority, when set, is where participants can complain, such as a data protection authority; publication, when set, says who else may receive the data, in place of "Nobody else receives it."
+ * @property {{ purpose: string, why: string, retention: string, authority?: string, publication?: string, eligibility?: string }} text what the participants page says of it alone; authority, when set, is where participants can complain, such as a data protection authority; publication, when set, says who else may receive the data, in place of "Nobody else receives it."; eligibility, when set, who may join, said before how to
  *
  * @typedef {object} Collector
  * @property {string} [endpoint] the collector's public URL
@@ -102,7 +102,7 @@ export function readStudy(directory) {
     if (typeof text[name] !== "string" || text[name].trim() === "") throw new Error(`${studyFiles.study} needs text.${name}, which the participants page says.`);
     unmarked(`text.${name}`, text[name]);
   }
-  for (const name of ["authority", "publication"]) {
+  for (const name of ["authority", "publication", "eligibility"]) {
     if (text[name] === undefined || text[name] === null) continue;
     if (typeof text[name] !== "string" || text[name].trim() === "") throw new Error(`${studyFiles.study}: text.${name}, when set, is text.`);
     unmarked(`text.${name}`, text[name]);

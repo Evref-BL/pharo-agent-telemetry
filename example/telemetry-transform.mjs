@@ -65,7 +65,10 @@ export const kept = {
     "pharo.mcp.error.schema.paths": "Where in the tool's input they broke them.",
     "pharo.mcp.exception.type": "The nearest Pharo or MCP class of an exception.",
     "span.duration_ms": "How long the span took, in whole milliseconds, kept since its times are not.",
-    "pharo_agent_telemetry.session.offset_ms": "When the span started, in milliseconds after the first span of its session the agent on your machine saw (negative when it saw a later one first): the order of a session's calls, never a time of day."
+    "pharo_agent_telemetry.session.offset_ms": "When the span started, in milliseconds after the first span of its session the agent on your machine saw (negative when it saw a later one first): the order of a session's calls, never a time of day.",
+    "pharo_agent_telemetry.participant.weeks": "How many whole weeks before its session started the agent on your machine first ran after you joined.",
+    "pharo_agent_telemetry.participant.recent_sessions": "How many sessions the agent on your machine saw start in the seven days up to this one, this one included.",
+    "pharo_agent_telemetry.participant.first_of_week": "Whether this session is the first the agent on your machine saw start in its week: one session a week of each participant has it, so they count the participants of a week without telling them apart."
   }
 };
 
@@ -419,6 +422,20 @@ const allowlist = {
     "pharo_agent_telemetry.session.offset_ms": {
       "about": "When the span started, in milliseconds after the first span of its session the agent on your machine saw (negative when it saw a later one first): the order of a session's calls, never a time of day.",
       "type": "int"
+    },
+    "pharo_agent_telemetry.participant.weeks": {
+      "about": "How many whole weeks before its session started the agent on your machine first ran after you joined.",
+      "type": "int",
+      "min": 0
+    },
+    "pharo_agent_telemetry.participant.recent_sessions": {
+      "about": "How many sessions the agent on your machine saw start in the seven days up to this one, this one included.",
+      "type": "int",
+      "min": 1
+    },
+    "pharo_agent_telemetry.participant.first_of_week": {
+      "about": "Whether this session is the first the agent on your machine saw start in its week: one session a week of each participant has it, so they count the participants of a week without telling them apart.",
+      "type": "bool"
     }
   },
   "blockedValues": {
@@ -467,6 +484,19 @@ const clientKeys = ["plexus.client.name", "pharo.mcp.client.name"];
 
 /** The attribute the agent adds: where a span comes in its session, which times kept to the week lose. */
 const offsetKey = "pharo_agent_telemetry.session.offset_ms";
+
+/**
+ * The attributes the agent adds of its participant, when the allowlist lists
+ * them: what it alone knows of the sessions it saw, never who sent them.
+ * Whole weeks since it first ran, the sessions it saw start in the seven days
+ * up to this one (this one included), and whether this one is the first it
+ * saw start in its week.
+ */
+const participantKeys = {
+  weeks: "pharo_agent_telemetry.participant.weeks",
+  recent: "pharo_agent_telemetry.participant.recent_sessions",
+  first: "pharo_agent_telemetry.participant.first_of_week",
+};
 
 /** The resource attribute the agent adds when its allowlist lists it: the version of the study's filter that kept the span. */
 const filterVersionKey = "pharo_agent_telemetry.filter.version";
@@ -873,6 +903,18 @@ function keepSpan(rules, span, service, options) {
   // A place in a session means nothing without the session.
   if (session === undefined) attributes.delete(offsetKey);
   else if (options.sessionOffset) attributes.set(offsetKey, { type: "int", value: options.sessionOffset(session, start) });
+  // Nor does what the agent says of a session's participant; the agent's own replaces any a tool sent.
+  if (session === undefined || options.participantFacts) for (const key of Object.values(participantKeys)) attributes.delete(key);
+  if (session !== undefined && options.participantFacts) {
+    const facts = options.participantFacts(session, start);
+    for (const [name, key] of Object.entries(participantKeys)) {
+      const spec = rules.span.find((each) => each.key === key);
+      if (spec === undefined) continue;
+      const value = typeof facts[name] === "boolean" ? { type: "bool", value: facts[name] } : { type: "int", value: BigInt(facts[name]) };
+      const kept = keep(rules, spec, value, service, { ...options, week: day, why: (reason) => options.report(`${where}: ${key} ${reason}`) });
+      if (kept !== undefined) attributes.set(key, kept);
+    }
+  }
   if (end > start) attributes.set("span.duration_ms", { type: "double", value: Number((end - start) / 1_000_000n) });
   else if (!attributes.has("span.duration_ms")) attributes.set("span.duration_ms", { type: "double", value: 0 });
 
@@ -905,16 +947,18 @@ function keepSpan(rules, span, service, options) {
  *   hash?: (tag: string, value: string, length?: number) => string,
  *   report?: (problem: string) => void,
  *   sessionOffset?: (session: string, start: bigint) => bigint,
+ *   participantFacts?: (session: string, start: bigint) => { weeks: number, recent: number, first: boolean },
  *   filterVersion?: string,
  *   unknownClient?: (name: string) => void,
  * }} [options]
  *   without `hash`, ids and session ids are kept as they are, as `pharo-agent-telemetry audit` reads an archive;
  *   with `sessionOffset`, each span with a session gets its offset in it, as the agent adds it;
+ *   with `participantFacts`, each span with a session what the agent says of its participant, as the allowlist keeps it;
  *   with `filterVersion`, each resource the version of the filter, in place of any a tool sent, when the allowlist lists it;
  *   `unknownClient` is told, for each span kept, each name it gave its client that is kept as `_OTHER`
  */
 function transformTraces(rules, request, options = {}) {
-  const settings = { hash: options.hash, report: options.report ?? (() => {}), sessionOffset: options.sessionOffset, unknownClient: options.unknownClient };
+  const settings = { hash: options.hash, report: options.report ?? (() => {}), sessionOffset: options.sessionOffset, participantFacts: options.participantFacts, unknownClient: options.unknownClient };
   const stamp = typeof options.filterVersion === "string" && rules.resource.some((spec) => spec.key === filterVersionKey) ? options.filterVersion : undefined;
   if (request === null || typeof request !== "object" || !Array.isArray(request.resourceSpans)) return null;
   const resourceSpans = [];
@@ -984,6 +1028,47 @@ function sessionOffsets(now = Date.now, sessions = new Map()) {
     sessions.delete(session);
     sessions.set(session, entry);
     return (start - entry.first) / 1_000_000n;
+  };
+}
+
+/** How long the agent remembers the sessions it saw start, for what it says of its participant, and how many at most. */
+const participantMemory = { days: 7, sessions: 5_000 };
+
+const dayMilliseconds = 86_400_000;
+
+/**
+ * What the agent says of its participant, once per session, at the first
+ * span it sees of it: whole weeks from when it first ran (`since`, in
+ * milliseconds) to the session's start, the sessions it saw start in the
+ * seven days up to it, this one included, and whether it is the first the
+ * agent saw start in its week. A session keeps what was said at its first
+ * span. `participant` is what the agent keeps across its restarts: `since`,
+ * and the sessions of the last seven days by hashed id, in the order they
+ * were seen.
+ *
+ * @param {{ since?: number, sessions: Map<string, { start: number, weeks: number, recent: number, first: boolean }> }} [participant]
+ */
+function participantFacts(participant = { sessions: new Map() }) {
+  const window = participantMemory.days * dayMilliseconds;
+  const weekMilliseconds = Number(week / 1_000_000n);
+  const weekOfMilliseconds = (at) => Number(weekOf(BigInt(at) * 1_000_000n) / 1_000_000n);
+  return (session, start) => {
+    const known = participant.sessions.get(session);
+    if (known !== undefined) return known;
+    const at = Number(start / 1_000_000n);
+    participant.since ??= at;
+    for (const [each, { start: began }] of participant.sessions) {
+      if (at - began > window || participant.sessions.size >= participantMemory.sessions) participant.sessions.delete(each);
+    }
+    const others = [...participant.sessions.values()];
+    const facts = {
+      start: at,
+      weeks: Math.max(0, Math.floor((at - participant.since) / weekMilliseconds)),
+      recent: 1 + others.filter((each) => each.start <= at && at - each.start <= window).length,
+      first: !others.some((each) => weekOfMilliseconds(each.start) === weekOfMilliseconds(at)),
+    };
+    participant.sessions.set(session, facts);
+    return facts;
   };
 }
 
@@ -1089,19 +1174,20 @@ function withCatalogSets(allowlist, catalog) {
  *
  * @param {any} allowlist
  * @param {string | undefined} key
- * @param {{ offsets?: boolean, sessions?: Map<string, { first: bigint, seen: number }>, catalog?: any, filterVersion?: string, unknownClient?: (name: string) => void }} [options] `offsets: false` leaves out the places, as the collector, which cannot know them; `sessions`, the first span of each session the agent saw, which it keeps across its restarts; `catalog`, a newer catalog the agent accepted (catalogProblem finds nothing in it), whose additions the sets take; `filterVersion`, the study's version, stamped on each resource; `unknownClient`, told of each client name a span returned keeps as `_OTHER`, once for each such span
+ * @param {{ offsets?: boolean, sessions?: Map<string, { first: bigint, seen: number }>, participant?: Parameters<typeof participantFacts>[0], catalog?: any, filterVersion?: string, unknownClient?: (name: string) => void }} [options] `offsets: false` leaves out the places and what the agent says of its participant, as the collector, which cannot know them; `sessions`, the first span of each session the agent saw, which it keeps across its restarts; `participant`, when the agent first ran and the sessions it saw start in the last seven days, which it keeps too; `catalog`, a newer catalog the agent accepted (catalogProblem finds nothing in it), whose additions the sets take; `filterVersion`, the study's version, stamped on each resource; `unknownClient`, told of each client name a span returned keeps as `_OTHER`, once for each such span
  */
-function createTransform(allowlist, key, { offsets = true, sessions, catalog, filterVersion, unknownClient } = {}) {
+function createTransform(allowlist, key, { offsets = true, sessions, participant, catalog, filterVersion, unknownClient } = {}) {
   if (catalog !== undefined && catalogProblem(catalog)) throw new Error(`The catalog is refused: ${catalogProblem(catalog)}.`);
   const rules = compile(catalog === undefined ? allowlist : withCatalogSets(allowlist, catalog));
   const hash = typeof key === "string" && /^[0-9a-f]{32,128}$/.test(key) ? keyedHash(key) : undefined;
   const sessionOffset = offsets ? sessionOffsets(Date.now, sessions) : undefined;
+  const facts = offsets ? participantFacts(participant) : undefined;
   return (signal, request) => {
     if (signal !== "traces" || hash === undefined) return null;
     const clients = [];
     let kept;
     try {
-      kept = transformTraces(rules, request, { hash, sessionOffset, filterVersion, ...(unknownClient ? { unknownClient: (name) => clients.push(name) } : {}) });
+      kept = transformTraces(rules, request, { hash, sessionOffset, participantFacts: facts, filterVersion, ...(unknownClient ? { unknownClient: (name) => clients.push(name) } : {}) });
     } catch {
       return null;
     }

@@ -1,7 +1,5 @@
 # pharo-agent-telemetry
 
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Evref-BL/pharo-agent-telemetry/badge)](https://scorecard.dev/viewer/?uri=github.com/Evref-BL/pharo-agent-telemetry)
-
 Run an opt-in study of how agents use the Pharo agent tools (the pharo-agent
 plugin, PLexus and Pharo MCP): which tools agents reach, which arguments they
 expect, which answers are too long, which mistakes they repair.

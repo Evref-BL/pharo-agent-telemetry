@@ -8,6 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { participantText } from "../src/agent.js";
 import { keptBy, participantsPage } from "../src/generate.js";
 import { describeRequest, recoverPreview, startPreview } from "../src/preview.js";
 import { fakesMarker, installedDefinitions, serviceDefinition, serviceNames, stableNode } from "../src/service.js";
@@ -460,6 +461,28 @@ test("joined, the preview takes the agent's port while it runs, and starts the a
   assert.equal(await second.exited, 0, second.output.text);
   assert.match(second.output.text, /The agent is not started again: its service is gone\./);
   assert.doesNotMatch(second.output.text, /ENOENT/);
+}));
+
+test("joined, the preview says of the participant what the agent would, from what the agent remembers, and writes none of it", () => withHome(async ({ config, env, cli }) => {
+  assert.equal(cli("join", "--endpoint", "https://c.test").status, 0);
+  const file = path.join(config, "pharo-agent-telemetry", "participant.json");
+  const now = Date.now();
+  // The agent first ran three weeks and an hour ago, and saw a session start an hour ago.
+  const remembered = participantText({ since: now - 21 * 86_400_000 - 3_600_000, sessions: new Map([["earlier", { start: now - 3_600_000, weeks: 3, recent: 1, first: true }]]) }, now);
+  fs.writeFileSync(file, remembered);
+  const port = JSON.parse(fs.readFileSync(path.join(config, "pharo-agent-telemetry", "agent.json"), "utf8")).port;
+  // The fixture's spans, moved to now: the agent forgets sessions older than seven days.
+  const shift = BigInt(now) * 1_000_000n - 1763630000000000000n;
+  const body = forbidden.replace(/("\w*TimeUnixNano": *")(\d+)"/g, (_, key, time) => `${key}${BigInt(time) + shift}"`);
+  const { child, output, exited } = await startedPreview(env, (text) => text.includes("Previewing on"));
+  assert.equal((await fetch(`http://127.0.0.1:${port}/v1/traces`, { method: "POST", body, headers: { "content-type": "application/json" } })).status, 200);
+  for (let attempt = 0; attempt < 50 && !output.text.includes("participant.recent_sessions"); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  child.kill("SIGINT");
+  assert.equal(await exited, 0, output.text);
+  assert.match(output.text, /pharo_agent_telemetry\.participant\.weeks = 3$/m);
+  assert.doesNotMatch(output.text, /pharo_agent_telemetry\.participant\.weeks = 0$/m);
+  assert.match(output.text, /pharo_agent_telemetry\.participant\.recent_sessions = 2$/m);
+  assert.equal(fs.readFileSync(file, "utf8"), remembered);
 }));
 
 test("another study's join and preview are refused while this home's service runs an agent joined from a shell with another XDG_CONFIG_HOME", { skip: process.platform === "win32" }, () => withHome(({ home, env }) => {

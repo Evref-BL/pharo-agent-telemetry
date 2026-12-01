@@ -865,6 +865,8 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
   });
   save();
   await closed;
+  // At once, for a preview that reads it as soon as the port is free; again below, with what was sent meanwhile.
+  save();
   await Promise.race([forwarder.idle(), new Promise((resolve) => setTimeout(resolve, 2_000))]);
   if (pending) clearTimeout(pending);
   save();

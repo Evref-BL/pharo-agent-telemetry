@@ -65,8 +65,10 @@ service definitions run, whatever `XDG_CONFIG_HOME` the join saw, and the
 settings files beside each, and says where a backup is that it does not put
 back. `preview` runs an agent in the foreground with sending off and prints
 what it would send; joined, it takes the agent's port while it runs, so the
-tools already running show too, answers `status` and `join` as a preview, and
-starts the agent again after. A joined preview that is killed leaves
+tools already running show too, reads what the agent remembers of its
+sessions and its participant, so a span's place in its session and what is
+said of the participant are the agent's, and writes none of it, answers
+`status` and `join` as a preview, and starts the agent again after. A joined preview that is killed leaves
 `preview.json` in the agent's directory, and `status` says to join again.
 
 ## A newer release

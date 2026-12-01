@@ -10,7 +10,9 @@ participants run with npx:
   (`endpoint`, `token`, `controller`, `host`, `catalogUrl`,
   `catalogPublicKey`, each `null` until set, and `dpo` for a study that has
   a data protection officer; [src/study.js](../src/study.js) says what each
-  is), and the `text` its participants page says of it alone: its `purpose`,
+  is; `host` is either a machine an import empties, copying its archive
+  into a store, or, with `keeps: true`, one that keeps its archive, with
+  the `copies` made of it), and the `text` its participants page says of it alone: its `purpose`,
   `why` and `retention`; `authority`, where participants can complain under
   the study's law; when anyone besides its hosts may receive the data,
   `publication`; and `eligibility`, who may join, said before how to;

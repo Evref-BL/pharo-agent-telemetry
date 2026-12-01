@@ -257,6 +257,15 @@ test("the page names who answers for the data, its officer and where it is once 
   assert.match(set, /Example Cloud hosts the virtual machine the collector runs on, in Paris/);
   assert.match(set, /a scheduled job in Example's GitLab copies/);
   assert.match(set, /Example's Elasticsearch, in France keeps it/);
+  assert.match(set, /import deletes each file once/);
+  // A machine that keeps its archive: no import empties it, a copy deletes nothing, and the page says the archive knows the day.
+  const keeping = participantsPage(allowlist, { ...study, collector: { ...study.collector, host: { provider: "Example Lab", region: "Lille, France", keeps: true, copies: [{ by: "Example's GitLab", into: "Example's Elasticsearch" }] } } });
+  assert.match(keeping, /Example Lab hosts the machine the collector runs on, in Lille, France, which keeps the archive/);
+  assert.match(keeping, /a scheduled job in Example's GitLab copies the archive into Example's Elasticsearch, and deletes nothing from the machine/);
+  assert.match(keeping, /the\narchive knows the day each span arrived; a copy keeps neither the file nor the day/);
+  assert.doesNotMatch(keeping, /deletes each file|deletes it from the machine|virtual machine/);
+  const alone = participantsPage(allowlist, { ...study, collector: { ...study.collector, host: { provider: "Example Lab", region: "Lille, France", keeps: true } } });
+  assert.doesNotMatch(alone, /scheduled job|a copy keeps/);
   assert.match(set, /consent/);
   assert.match(set, /CNIL/);
   assert.doesNotMatch(set, /GDPR/);

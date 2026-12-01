@@ -140,6 +140,13 @@ test("a study's name, version, page and texts are refused when they could write 
   assert.throws(() => readStudy(fresh(() => copyOf(directory, (each) => ({ ...each, collector: { ...each.collector, dpo: "<img src=x onerror=alert(1)>" } })))), /holds <, >/);
   assert.throws(() => readStudy(fresh(() => copyOf(directory, (each) => ({ ...each, text: { ...each.text, publication: "<!-- hidden" } })))), /text\.publication holds <, >/);
   assert.throws(() => readStudy(fresh(() => copyOf(directory, (each) => ({ ...each, text: { ...each.text, publication: " " } })))), /text\.publication, when set, is text/);
+  // A host that keeps its archive names its copies, and nothing of an import that empties it.
+  const keeping = { provider: "Example Lab", region: "Lille, France", keeps: true, copies: [{ by: "Example's GitLab", into: "Example's Elasticsearch" }] };
+  assert.deepEqual(readStudy(fresh(() => copyOf(directory, (each) => ({ ...each, collector: { ...each.collector, host: keeping } })))).collector.host, keeping);
+  assert.throws(() => readStudy(fresh(() => copyOf(directory, (each) => ({ ...each, collector: { ...each.collector, host: { ...keeping, importer: "i" } } })))), /collector\.host\.importer is no fact of a host that keeps its archive/);
+  assert.throws(() => readStudy(fresh(() => copyOf(directory, (each) => ({ ...each, collector: { ...each.collector, host: { provider: "p", region: "r", importer: "i", archive: "a", copies: [] } } })))), /collector\.host\.copies is no fact of a host that an import empties/);
+  assert.throws(() => readStudy(fresh(() => copyOf(directory, (each) => ({ ...each, collector: { ...each.collector, host: { ...keeping, copies: [{ by: "b", into: "<i>" }] } } })))), /collector\.host\.copies\[0\]\.into holds <, >/);
+  assert.throws(() => readStudy(fresh(() => copyOf(directory, (each) => ({ ...each, collector: { ...each.collector, host: { ...keeping, copies: [{ by: "b", into: "i", deletes: "yes" }] } } })))), /copies\[0\] holds by and into alone/);
 }));
 
 test("--endpoint is a collector's base URL, without credentials; the study's own is HTTPS", async () => {

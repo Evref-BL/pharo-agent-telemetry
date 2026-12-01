@@ -610,11 +610,28 @@ export function participantsPage(allowlist, study) {
     ? `${collector.controller.name} runs this study and decides why and how this data is processed. Write to ${collector.controller.contact} with any question, or to withdraw.`
     : unsettled("Who runs the study and how to reach them");
   const officer = collector.dpo ? ` Its data protection officer can be reached at ${collector.dpo}.` : "";
-  const where = collector.host
-    ? `- ${collector.host.provider} hosts the virtual machine the collector runs on, in ${collector.host.region}, and processes the data for the study.
-- Once a day, a scheduled job in ${collector.host.importer} copies what the collector received, loads it into ${collector.host.archive}, and deletes it from the machine and from the job's own workspace.
-- ${collector.host.archive} keeps it, as "How long" says.`
-    : unsettled("Where the collector runs, the job that copies its archive, and where the archive is kept");
+  const host = collector.host;
+  const copies = host?.keeps ? host.copies ?? [] : [];
+  const where = !host
+    ? unsettled("Where the collector runs, the job that copies its archive, and where the archive is kept")
+    : host.keeps
+      ? [`- ${host.provider} hosts the machine the collector runs on, in ${host.region}, which keeps the archive, as "How long" says.`,
+        ...copies.map((copy) => `- Once a day, a scheduled job in ${copy.by} copies the archive into ${copy.into}, and deletes nothing from the machine.`)].join("\n")
+      : `- ${host.provider} hosts the virtual machine the collector runs on, in ${host.region}, and processes the data for the study.
+- Once a day, a scheduled job in ${host.importer} copies what the collector received, loads it into ${host.archive}, and deletes it from the machine and from the job's own workspace.
+- ${host.archive} keeps it, as "How long" says.`;
+  const howLong = host?.keeps
+    ? `The collector writes what arrives into one file a day, named after the day
+it arrived, a day the file's spans also carry. It keeps every file, so the
+archive knows the day each span arrived${copies.length > 0 ? "; a copy keeps neither the file nor the day" : ""}. Once
+the archive takes half its disk's free space, the collector refuses new spans
+rather than delete any.`
+    : `The collector writes what arrives into one file a day, named after the day
+it arrived, a day the file's spans also carry; the import keeps neither. The
+collector never deletes a file the daily import has not loaded, and the
+import deletes each file once the study's store holds its spans. Should the
+import stop, the collector refuses new spans once its archive takes half its
+disk's free space, rather than delete any.`;
   return `<!-- Generated from study.json, allowlist.json and catalog.json by \`pharo-agent-telemetry generate\`. Do not edit. -->
 # What the Pharo tools send when you join
 
@@ -800,12 +817,7 @@ what the tools do for you.
 
 ## How long
 
-The collector writes what arrives into one file a day, named after the day
-it arrived, a day the file's spans also carry; the import keeps neither. The
-collector never deletes a file the daily import has not loaded, and the
-import deletes each file once the study's store holds its spans. Should the
-import stop, the collector refuses new spans once its archive takes half its
-disk's free space, rather than delete any. ${text.retention.trim()}
+${howLong} ${text.retention.trim()}
 
 ## Your rights
 

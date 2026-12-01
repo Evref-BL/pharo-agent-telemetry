@@ -27,7 +27,9 @@ dependency. What only people can decide comes first:
    volume many times over.
 3. Where the spans go from the archive: a store, and a scheduled job that
    copies the archive over SSH, loads each finished file into it, and
-   deletes the file once it is stored.
+   deletes the file once it is stored. Or a machine that keeps its
+   archive (`host.keeps` in `study.json`), with any job that copies it
+   and deletes nothing (`host.copies`): give such a job a read-only key.
 
 Then, on the VM:
 

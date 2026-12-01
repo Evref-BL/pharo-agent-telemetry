@@ -77,7 +77,7 @@ test("catalog reads any project named, beside MCP and PLexus, into sets of its o
       "src/MCP-Core/MCPToolGetClass.class.st": toolClass("MCPToolGetClass", "class_get", "name"),
     });
     const plexus = write(path.join(work, "PLexus"), {
-      "packages/plexus/src/mcp/server.ts": 'const image = { type: "string" } as const;\nexport const imageTools = [\n  { name: "image_list", inputSchema: schema({ name: image }) },\n];\nconst forwarded = { properties: { image: image } };\n',
+      "packages/plexus/src/mcp/server.ts": 'const image = { type: "string" } as const;\nconst readOnly = { readOnlyHint: true };\nexport const imageTools: Tool[] = [\n  { name: "image_list", annotations: readOnly, inputSchema: schema({ name: image }) },\n];\nconst forwarded = { properties: { image: image } };\n',
     });
     const exceptions = write(path.join(work, "exceptions"), { "pharo-14.txt": "# MCP 9.9.9 in Pharo-14\nError\nZeroDivide\n" });
     const widgets = widgetsProject(path.join(work, "Widgets"));

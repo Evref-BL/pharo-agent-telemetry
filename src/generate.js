@@ -725,7 +725,7 @@ when it is the name of a tool a project publishes, or when every word of it
 (split at \`_\`, \`-\` and capitals) is in the vocabulary: the
 ${vocabularySize} words of the names in the code of ${projects} (their
 tools, arguments, errors and the rest), read from
-their source (${releases}), and of a list of words agents guess. Any
+their releases (${releases}), and of a list of words agents guess. Any
 other name is dropped, or becomes \`_OTHER\`. A name is kept only when it is
 made of words the tools use, so a name of your own made only of such words
 can pass, such as a class \`ClassName\` or an argument \`class_name\`; a name

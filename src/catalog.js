@@ -1,11 +1,9 @@
-// What scripts/catalog.js reads in the projects' source and in the files
-// scripts/exception-names.js writes, and how the allowlist takes in what it
-// wrote: a study's catalog.json, the tools the projects it covers publish
-// (MCP's, PLexus's and any other's), the words of their own names, and the
-// classes MCP names exceptions by.
+// What scripts/catalog.js makes of what the Pharo tools say of themselves,
+// and how the allowlist takes in the catalog it writes: a study's
+// catalog.json, the tools the projects it covers publish (MCP's, PLexus's
+// and any other's), the words of their own names, the classes MCP names
+// exceptions by and the codes PLexus refuses with.
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { catalogSchema, nameWords } from "./rules.js";
 
 /**
@@ -20,157 +18,112 @@ export function wordsOf(name) {
 }
 
 /**
- * The strings and unary symbols of a Tonel file that have a name's shape:
- * the names its code uses, comments left out.
+ * The words of the string and symbol literals of a project's code, as an
+ * image read them from its methods: those of a literal with a name's shape,
+ * which is how a name the project gives (an argument, a value, an error
+ * code) is written; sentences and paths left out.
  *
- * @param {string} text
- * @returns {string[]}
+ * @param {string[]} literals
+ * @returns {Set<string>}
  */
-export function smalltalkLiterals(text) {
-  const found = [];
-  let index = 0;
-  const string = () => {
-    let value = "";
-    index += 1;
-    while (index < text.length) {
-      if (text[index] === "'") {
-        if (text[index + 1] === "'") {
-          value += "'";
-          index += 2;
-          continue;
-        }
-        index += 1;
-        return value;
-      }
-      value += text[index];
-      index += 1;
-    }
-    return value;
-  };
-  while (index < text.length) {
-    const character = text[index];
-    if (character === '"') {
-      const end = text.indexOf('"', index + 1);
-      index = end === -1 ? text.length : end + 1;
-    } else if (character === "$") {
-      index += 2;
-    } else if (character === "'") {
-      found.push(string());
-    } else if (character === "#" && text[index + 1] === "'") {
-      index += 1;
-      found.push(string());
-    } else if (character === "#" && /[A-Za-z_]/.test(text[index + 1] ?? "")) {
-      const symbol = /^[A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z0-9_:]*)?/.exec(text.slice(index + 1))[0];
-      if (!symbol.includes(":")) found.push(symbol);
-      index += 1 + symbol.length;
-    } else {
-      index += 1;
-    }
-  }
-  return found.filter((each) => /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(each));
+export function literalWords(literals) {
+  return new Set(literals.filter((each) => typeof each === "string" && /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(each)).flatMap(wordsOf));
 }
 
 /**
- * The Pharo versions a project's CI runs: the smalltalkCI images its
- * workflow names (`Pharo64-14`).
+ * The words of a tool as `tools/list` gives it: of its name, and of the
+ * names and enum values of its input schema's properties, nested ones too.
+ * Descriptions are sentences, not names, and are left out.
  *
- * @param {string} text the workflow
+ * @param {{ name: string, inputSchema?: any }} tool
+ * @returns {Set<string>}
+ */
+export function toolWords(tool) {
+  const words = new Set(wordsOf(tool.name));
+  const visit = (schema) => {
+    if (schema === null || typeof schema !== "object") return;
+    for (const [name, property] of Object.entries(schema.properties ?? {})) {
+      for (const word of wordsOf(name)) words.add(word);
+      for (const value of property?.enum ?? []) for (const word of wordsOf(String(value))) words.add(word);
+      visit(property);
+    }
+    visit(schema.items);
+    if (typeof schema.additionalProperties === "object") visit(schema.additionalProperties);
+    for (const key of ["anyOf", "oneOf", "allOf"]) for (const each of schema[key] ?? []) visit(each);
+  };
+  visit(tool.inputSchema);
+  return words;
+}
+
+/**
+ * The Pharo versions a catalog was read in, by their major: those its
+ * `images` name (`MCP 4.9.0 in Pharo-14.0.0+build...`).
+ *
+ * @param {{ images?: string[] } | undefined} catalog
  * @returns {number[]}
  */
-export function ciPharoVersions(text) {
-  return [...new Set([...text.matchAll(/\bPharo64-([0-9]{1,3})\b/g)].map((match) => Number(match[1])))].sort((a, b) => a - b);
+export function pharoVersionsRead(catalog) {
+  const versions = (catalog?.images ?? []).map((each) => /\bin Pharo-([0-9]+)\./.exec(each)?.[1]).filter((each) => each !== undefined).map(Number);
+  return [...new Set(versions)].sort((a, b) => a - b);
 }
 
 /**
- * The template PLexus makes an image of a Pharo version from: a 64-bit
- * Pharo of that version, of any minor release (`Pharo 13.1`), its stable one
- * first, then one of a distribution's category, then the latest minor;
- * undefined when PLexus has none.
- *
- * @param {number} version
- * @param {Array<{ name: string, category?: string }>} templates as `plexus image templates` lists them
- */
-export function pharoTemplate(version, templates) {
-  const shape = new RegExp(`^Pharo ${version}\\.([0-9]+) - 64bit(?: \\(([^)]*)\\))?$`);
-  const rank = (template) => {
-    const [, minor, suffix] = shape.exec(template.name);
-    return [(suffix === "stable" ? 0 : suffix === undefined ? 2 : 4) + (/distributions$/i.test(template.category ?? "") ? 0 : 1), -Number(minor)];
-  };
-  return templates
-    .filter((template) => shape.test(template.name))
-    .sort((a, b) => {
-      const [first, second] = [rank(a), rank(b)];
-      return first[0] - second[0] || first[1] - second[1];
-    })[0];
-}
-
-/**
- * What scripts/exception-names.st wrote in an image: what named the classes
- * (`MCP 4.3.0 in Pharo-14.0.0+...`), from the lines that start with #, and
- * the names, one a line.
+ * The Pharo versions `--pharo` names: majors, separated by commas, a range
+ * written `10-15`.
  *
  * @param {string} text
- * @returns {{ from: string[], names: string[] }}
+ * @returns {number[]}
  */
-export function exceptionNames(text) {
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
-  return {
-    from: lines.filter((line) => line.startsWith("#")).map((line) => line.replace(/^#\s*/, "")),
-    names: lines.filter((line) => !line.startsWith("#")),
-  };
+export function pharoVersionsGiven(text) {
+  const versions = [];
+  for (const part of text.split(",").map((each) => each.trim()).filter((each) => each.length > 0)) {
+    const range = /^([0-9]{1,3})(?:-([0-9]{1,3}))?$/.exec(part);
+    if (range === null) throw new Error(`--pharo ${text}: give Pharo versions by their major, such as 10-15 or 10,12,14.`);
+    const [from, to] = [Number(range[1]), Number(range[2] ?? range[1])];
+    if (to < from) throw new Error(`--pharo ${text}: ${part} ends before it starts.`);
+    for (let version = from; version <= to; version += 1) versions.push(version);
+  }
+  if (versions.length === 0) throw new Error(`--pharo ${text}: give Pharo versions by their major, such as 10-15 or 10,12,14.`);
+  return [...new Set(versions)].sort((a, b) => a - b);
 }
 
 /**
- * The names the tool classes of a Tonel file give themselves: the literal a
- * `class >> toolName` method answers.
+ * What a catalog changes of the one it replaces: the releases it was read
+ * from, and the names each set gains and loses.
  *
- * @param {string} text
+ * @param {any} before the catalog replaced, or undefined for none
+ * @param {any} after
  */
-export function smalltalkToolNames(text) {
-  return [...text.matchAll(/class >> toolName \[\s*\^\s*'([a-z][a-z0-9_]*)'\s*\]/g)].map((match) => match[1]);
+export function catalogChanges(before, after) {
+  const releases = Object.keys({ ...before?.releases, ...after.releases })
+    .filter((name) => before?.releases?.[name] !== after.releases[name])
+    .map((name) => ({ name, from: before?.releases?.[name], to: after.releases[name] }));
+  const sets = Object.keys({ ...before?.sets, ...after.sets }).sort().map((name) => {
+    const old = new Set(before?.sets?.[name] ?? []);
+    const now = new Set(after.sets[name] ?? []);
+    return { name, added: [...now].filter((each) => !old.has(each)).sort(), removed: [...old].filter((each) => !now.has(each)).sort() };
+  }).filter(({ added, removed }) => added.length + removed.length > 0);
+  return { releases, sets };
 }
 
 /**
- * The Tonel files of a Pharo project's packages, tests and baselines left
- * out, in the source directory its `.project` names (`src` without one): of
- * the packages whose name starts with a prefix when one is given, else of
- * those that hold a tool.
+ * catalogChanges in lines for a person: each release that moved, then each
+ * set that changed, at most `shown` names of each side.
  *
- * @param {string} checkout
- * @param {string} [packagePrefix]
- * @returns {string[]} their texts
+ * @param {ReturnType<typeof catalogChanges>} changes
+ * @param {number} [shown]
+ * @returns {string[]}
  */
-function tonelTexts(checkout, packagePrefix) {
-  const project = path.join(checkout, ".project");
-  const named = fs.existsSync(project) ? /'srcDirectory'\s*:\s*'([^']*)'/.exec(fs.readFileSync(project, "utf8"))?.[1] : undefined;
-  const source = path.join(checkout, named || "src");
-  if (!fs.existsSync(source)) throw new Error(`No Tonel source in ${checkout}: no ${source}.`);
-  return fs.readdirSync(source, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !/Tests/.test(entry.name) && !entry.name.startsWith("BaselineOf"))
-    .filter((entry) => packagePrefix === undefined || entry.name.startsWith(packagePrefix))
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((entry) => fs.readdirSync(path.join(source, entry.name)).filter((name) => name.endsWith(".st")).sort().map((name) => fs.readFileSync(path.join(source, entry.name, name), "utf8")))
-    .filter((texts) => packagePrefix !== undefined || texts.some((text) => smalltalkToolNames(text).length > 0))
-    .flat();
-}
-
-/**
- * A Pharo project's tools, the names its tool classes give themselves, and
- * the words of its own names (every string and symbol of its packages, and
- * its tools' names), read from each checkout given: from the packages whose
- * name starts with a prefix, as MCP's, or else from those that hold a tool,
- * where the names a call to one carries are.
- *
- * @param {string[]} checkouts
- * @param {{ packagePrefix?: string }} [options]
- */
-export function pharoProject(checkouts, { packagePrefix } = {}) {
-  const texts = checkouts.flatMap((checkout) => tonelTexts(checkout, packagePrefix));
-  if (texts.length === 0) throw new Error(`No ${packagePrefix === undefined ? "package with a tool" : `${packagePrefix} package`} under ${checkouts.join(", ")}.`);
-  const tools = [...new Set(texts.flatMap(smalltalkToolNames))].sort();
-  const words = new Set(texts.flatMap(smalltalkLiterals).flatMap(wordsOf));
-  for (const tool of tools) for (const word of wordsOf(tool)) words.add(word);
-  return { tools, words };
+export function changeLines({ releases, sets }, shown = 12) {
+  const names = (list) => (list.length <= shown ? list.join(", ") : `${list.slice(0, shown).join(", ")} and ${list.length - shown} more`);
+  if (releases.length === 0 && sets.length === 0) return ["Nothing changed but the date."];
+  return [
+    ...releases.map(({ name, from, to }) => `${name}: ${from ?? "none"} -> ${to ?? "none"}`),
+    ...(sets.length === 0 ? ["No set changed."] : sets.flatMap(({ name, added, removed }) => [
+      ...(added.length > 0 ? [`${name}: +${added.length} (${names(added)})`] : []),
+      ...(removed.length > 0 ? [`${name}: -${removed.length} (${names(removed)})`] : []),
+    ])),
+  ];
 }
 
 /**

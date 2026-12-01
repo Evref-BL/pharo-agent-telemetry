@@ -1464,6 +1464,30 @@
       "ZnUnknownHttpStatusCode",
       "ZnUnknownHttpVersion",
       "ZnUnknownScheme"
+    ],
+    "PLexus error codes": [
+      "ambiguous-template",
+      "being-started",
+      "building",
+      "create-failed",
+      "image-exists",
+      "image-running",
+      "invalid-arguments",
+      "invalid-name",
+      "launcher-failed",
+      "no-endpoint",
+      "no-image-running",
+      "no-such-image",
+      "none-takes-calls",
+      "not-running",
+      "save-failed",
+      "script-not-found",
+      "several-images",
+      "start-failed",
+      "starting",
+      "stop-failed",
+      "stopped-unsaved",
+      "unknown-template"
     ]
   }
 }

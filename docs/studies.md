@@ -18,7 +18,8 @@ participants run with npx:
   `publication`; and `eligibility`, who may join, said before how to;
 - `allowlist.json`, what is kept, with the sets of `catalog.json`: the tools
   MCP, PLexus and any other project the study covers publish, the words of
-  their own names, and the classes MCP names an exception by;
+  their own names, the classes MCP names an exception by, and the codes
+  PLexus refuses with;
 - `rules/`: a fixture per rule, a request and the spans the rules keep of it;
 - what `generate` makes of them: `telemetry-transform.mjs`, the filter;
   `collector/`, this package's stack with the study's `otelcol.yaml`; and

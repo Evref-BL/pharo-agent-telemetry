@@ -1,4 +1,5 @@
-// What scripts/catalog.js reads in the projects' source.
+// What the catalog makes of what the Pharo tools say of themselves, and how
+// it is signed, served and taken in.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -8,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { verifyCatalog, weakPublicKey } from "../src/agent.js";
-import { catalogPayload, ciPharoVersions, exceptionNames, pharoTemplate, publicKeyOf, signCatalog, smalltalkLiterals, smalltalkToolNames, withCatalog, wordsOf } from "../src/catalog.js";
+import { catalogChanges, catalogPayload, changeLines, literalWords, pharoVersionsGiven, pharoVersionsRead, publicKeyOf, signCatalog, toolWords, withCatalog, wordsOf } from "../src/catalog.js";
 import { catalogAdditionCap, catalogAdditions, catalogLeftOut, withCatalogSets } from "../src/rules.js";
 import { missingForJoin, readAllowlist, studyPath } from "../src/study.js";
 import { study, transformModule } from "./support.js";
@@ -26,42 +27,42 @@ test("a name's words are split on _, - and camelCase, in lower case, one-letter 
   assert.deepEqual(wordsOf("2fa_code"), ["code"]);
 });
 
-test("the Pharo versions a CI runs are the smalltalkCI images its workflow names", () => {
-  assert.deepEqual(ciPharoVersions("matrix:\n  smalltalk: [ Pharo64-12, Pharo64-10, Pharo64-15 ]\n# Pharo64-12 again, and Squeak64-6.0\n"), [10, 12, 15]);
-  assert.deepEqual(ciPharoVersions("smalltalk: [ Squeak64-6.0 ]"), []);
+test("the words of a project's literals are those of the literals with a name's shape", () => {
+  assert.deepEqual([...literalWords(["CompileUndeclaredVariable", "a sentence", "src/MCP", "x-y_z", "", 3, "9lives"])].sort(), ["compile", "undeclared", "variable", "x", "y", "z"]);
 });
 
-test("an image of a Pharo version is made from its 64-bit template of any minor release, the stable one and a distribution's first, or from none", () => {
-  const templates = [
-    { name: "Pharo 10.0 - 64bit", category: "Pharo Courses" },
-    { name: "Pharo 14.0 - 64bit (next stable)", category: "Official distributions" },
-    { name: "Pharo 14.0 - 64bit (stable)", category: "Official distributions" },
-    { name: "Pharo 10.0 - 64bit", category: "Deprecated distributions" },
-    { name: "Pharo 10.0 - 32bit", category: "Deprecated distributions" },
-    { name: "Moose Suite 13 (stable)", category: "Official distributions" },
-    { name: "Pharo 140.0 - 64bit", category: "Official distributions" },
-  ];
-  assert.deepEqual(pharoTemplate(14, templates), { name: "Pharo 14.0 - 64bit (stable)", category: "Official distributions" });
-  assert.deepEqual(pharoTemplate(10, templates), { name: "Pharo 10.0 - 64bit", category: "Deprecated distributions" });
-  assert.equal(pharoTemplate(13, templates), undefined);
-  assert.equal(pharoTemplate(1, templates), undefined);
-  assert.deepEqual(pharoTemplate(13, [{ name: "Pharo 13.1 - 64bit (old stable)", category: "Official distributions" }]), { name: "Pharo 13.1 - 64bit (old stable)", category: "Official distributions" });
-  assert.deepEqual(pharoTemplate(13, [{ name: "Pharo 13.0 - 64bit", category: "Official distributions" }, { name: "Pharo 13.1 - 64bit", category: "Official distributions" }]), { name: "Pharo 13.1 - 64bit", category: "Official distributions" });
+test("the words of a tool are those of its name, and of the names and enum values of its arguments, nested ones too, never of a description", () => {
+  const tool = {
+    name: "class_update",
+    description: "Change secret things.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slots: { type: "object", description: "Hidden words", properties: { pullUp: { type: "array", items: { type: "string" } } } },
+        side: { type: "string", enum: ["instance", "classSide"] },
+        changes: { type: "array", items: { type: "object", properties: { newName: { type: "string" } } } },
+        target: { anyOf: [{ type: "object", properties: { methodRef: { type: "string" } } }, { type: "string" }] },
+      },
+    },
+  };
+  assert.deepEqual([...toolWords(tool)].sort(), ["changes", "class", "instance", "method", "name", "new", "pull", "ref", "side", "slots", "target", "up", "update"]);
 });
 
-test("the exception names an image wrote are its lines but those that start with #, which say what named them", () => {
-  assert.deepEqual(exceptionNames("# MCP 4.3.0 in Pharo-14.0.0+build.1 (64 Bit)\nAbort\r\nZeroDivide\n\n"), { from: ["MCP 4.3.0 in Pharo-14.0.0+build.1 (64 Bit)"], names: ["Abort", "ZeroDivide"] });
+test("the Pharo versions a catalog was read in are the majors its images name, and --pharo names them as a list or a range", () => {
+  assert.deepEqual(pharoVersionsRead({ images: ["MCP 4.9.0 in Pharo-14.0.0+build.1 (64 Bit)", "MCP 4.9.0 in Pharo-10.0.0+build.2 (64 Bit)", "MCP 4.9.0 in Pharo-14.0.0+build.3 (64 Bit)", "something else"] }), [10, 14]);
+  assert.deepEqual(pharoVersionsRead(undefined), []);
+  assert.deepEqual(pharoVersionsGiven("10-12, 15,11"), [10, 11, 12, 15]);
+  for (const bad of ["", "14.0", "15-10", "ten", "10-"]) assert.throws(() => pharoVersionsGiven(bad), /--pharo/, bad);
 });
 
-test("the strings and unary symbols of Tonel code are read, comments and characters left out", () => {
-  const text = `"a comment with 'quotes' and #words"
-foo [ ^ #('it''s' #className $' 'two words' #at:put: #'source-code') ]`;
-  assert.deepEqual(smalltalkLiterals(text), ["className", "source-code"]);
-});
-
-test("a tool class's name is the literal its class-side toolName answers", () => {
-  const text = "MCPClassGetTool class >> toolName [\n\t^ 'class_get'\n]\n\nMCPOther >> toolName [ ^ 'not_a_tool' ]";
-  assert.deepEqual(smalltalkToolNames(text), ["class_get"]);
+test("what a catalog changes is said: the releases that moved, then the names each set gains and loses", () => {
+  const before = { releases: { MCP: "v1", PLexus: "v1" }, sets: { tools: ["a", "b"], words: ["x"] } };
+  const after = { releases: { MCP: "v2", PLexus: "v1", Widgets: "abc" }, sets: { tools: ["b", "c", "d"], words: ["x"], codes: ["e"] } };
+  const changes = catalogChanges(before, after);
+  assert.deepEqual(changes.releases, [{ name: "MCP", from: "v1", to: "v2" }, { name: "Widgets", from: undefined, to: "abc" }]);
+  assert.deepEqual(changes.sets, [{ name: "codes", added: ["e"], removed: [] }, { name: "tools", added: ["c", "d"], removed: ["a"] }]);
+  assert.deepEqual(changeLines(changes, 1), ["MCP: v1 -> v2", "Widgets: none -> abc", "codes: +1 (e)", "tools: +2 (c and 1 more)", "tools: -1 (a)"]);
+  assert.deepEqual(changeLines(catalogChanges(after, after)), ["Nothing changed but the date."]);
 });
 
 test("the catalog's sets join the allowlist's, and a set in both is refused", () => {

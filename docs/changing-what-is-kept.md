@@ -23,42 +23,57 @@ collector and `audit` its archive, to see what arrives.
 A name an agent chooses is kept only when it is a published tool's or made
 of the vocabulary's words: those of the study's `catalog.json` and of the
 allowlist's own `guessed words`. An exception's class is kept only when it
-is one MCP can name: MCP names it by its nearest class in Pharo's own
-packages or MCP's, which only an image of each Pharo version knows. The
-catalog is read from the projects' source, and from such images; for each
-release of MCP, PLexus or another project the study covers, run, from
-checkouts of the releases in use and with the PLexus release in use (its
-`dist/cli.js`),
+is one MCP can name, by its nearest class in Pharo's own packages or MCP's,
+which only an image of each Pharo version knows; a PLexus error code only
+when it is one PLexus refuses with.
+
+The catalog is what the releases say of themselves. For each release of MCP,
+PLexus or another project the study covers, run
 
 ```sh
-npx @evref-bl/pharo-agent-telemetry exception-names --mcp <MCP> --cli <PLexus CLI> --out <directory>
-npx @evref-bl/pharo-agent-telemetry catalog --mcp <MCP> --plexus <PLexus> --exceptions <directory> [--project <name>=<checkout>]...
+npx @evref-bl/pharo-agent-telemetry catalog [--plexus <version>] [--pharo <versions>] [--project <name>=<checkout>]...
 npx @evref-bl/pharo-agent-telemetry generate
 ```
 
-A project that adds its own tools to MCP in an image (MCP records a call
-to one with `pharo.mcp.tool.origin` `other`) is named with `--project`. Its
-tools are read as MCP's are, from its Tonel source, in the directory its
-`.project` names: the names its classes give themselves (`class >>
-toolName`), and the words of the packages that hold a tool, tests and
-baselines left out. They go in sets of its own, `<name> tools` and `<name>
-words`, and its commit under `releases`. Their names are kept once the
-allowlist lists `<name> tools` under `published` and `<name> words` under
-`vocabulary`, and both under `grows` for later catalogs to add to them;
-`catalog` says which it does not list. A project's exception classes need
-nothing: MCP names them by their nearest class in Pharo's or its own.
+- PLexus, the latest release unless `--plexus` names one (or the
+  `dist/cli.js` of a build), installed once in `~/.cache/pharo-agent-telemetry`,
+  lists its own tools through `plexus mcp`, and its library the codes it
+  refuses with (`refusalCodes`): `PLexus tools` and `PLexus error codes`.
+- PLexus makes a disposable image of each Pharo version, with the MCP release
+  it pins and MCP's Telemetry group. There MCP lists every tool (a
+  `tools.json` of `"*"`), `MCP tools`, names the exception types it reports
+  (`MCPOpenTelemetryObservabilityBackend exceptionTypeNames`), `MCP exception
+  classes`, and `scripts/catalog-image.st` reads the string and symbol
+  literals of its packages' methods, tests left out. `project words` are the
+  words of those with a name's shape (the names MCP gives arguments, values
+  and error codes), and of the tools' names, arguments and enum values.
+- The Pharo versions are `--pharo`'s (`10-15`, or `10,12,14`), else those the
+  catalog was read in, then each newer one PLexus has a template of. A version
+  whose image cannot be made or read is said, and left out.
+- `--mcp <checkout>` reads an MCP not released yet: PLexus loads it from the
+  checkout instead of its pin.
 
-`exception-names` has PLexus make an image of each Pharo version MCP's CI
-runs, with MCP's Telemetry group, named `exceptions-<version>`, recording
-nothing and deleted after, and evaluates `scripts/exception-names.st` in it, which writes the
-name MCP's own rule gives every exception class and compiler notice of the
-image; it says which version PLexus has no template of, and leaves it out.
-`catalog` leaves out a name a catalog could not add, not of a class name's
-strict shape, and says so.
+It runs isolated: a configuration folder of its own, a PLexus scope of its
+own (`telemetrycatalog`), nothing recorded, and no setting of the operator's.
+It says, set by set, the names the catalog gains and loses. A name a catalog
+could not add, not of its set's strict shape, is left out and said.
 
-Until then, a tool or word the release adds is dropped, or kept as `_OTHER`.
-`releases` in the catalog names the commits it was read from, `images` the
-images MCP named the exception classes in, and `published` when it was read.
+A project that adds its own tools to MCP in an image (MCP records a call to
+one with `pharo.mcp.tool.origin` `other`) is named with `--project`. Its
+baseline is loaded into each image from the checkout, in the source
+directory its `.project` names, keeping the image's MCP. The tools the image
+then lists go in a set of its own, `<name> tools`; the words of their names
+and arguments, and of the literals of the packages the load added that
+define a tool, in `<name> words`; its commit under `releases`. Their names
+are kept once the allowlist lists `<name> tools` under `published` and
+`<name> words` under `vocabulary`, and both under `grows` for later catalogs
+to add to them; `catalog` says which it does not list. A project's exception
+classes need nothing: MCP names them by their nearest class in Pharo's or
+its own.
+
+Until then, a tool or word a release adds is dropped, or kept as `_OTHER`.
+`releases` in the catalog names the releases it was read from, `images` the
+images it read, and `published` when.
 
 The agents already installed need no new package for it: deployed and
 signed again (`sign-catalog`), the catalog reaches them within a day.

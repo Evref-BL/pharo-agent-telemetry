@@ -9,7 +9,7 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { keptCatalog, runAgent, stopAgent, whoListens } from "../src/agent.js";
+import { keptCatalog, participantFile, readParticipant, readSessions, runAgent, sessionsFile, stopAgent, whoListens } from "../src/agent.js";
 import { agentPorts, agentStatus, freePort, installAgent, packagedFiles, readAgentConfig, readKey, removeAgent } from "./install.js";
 import { recoverPreview, startPreview } from "./preview.js";
 import { RefusedCommand, definedAgentDirectories, dryRun, installService, realServices, removeService, runCommand, serviceState, stableNode, startService } from "./service.js";
@@ -485,7 +485,6 @@ async function preview() {
   const key = readKey(agentDirectory);
   // With the catalog the agent took, if any, so that the preview keeps what the agent would.
   const catalog = config ? keptCatalog(agentDirectory, config, transform) : undefined;
-  const filter = (other, options) => transform.filter(other, { ...options, ...(catalog ? { catalog } : {}) });
   // Joined, the preview takes the agent's place on its port, so that what the tools already running send shows too, and nothing is sent meanwhile.
   const joined = config !== undefined && key !== undefined && (config.service === false || stateOf(service) !== "not installed");
   if (joined) {
@@ -494,6 +493,10 @@ async function preview() {
     if (listener === "other") fail(`Another program listens on 127.0.0.1:${config.port}, the agent's port: stop it first.`);
     if (listener === "agent" && !(await stopAgent(config.port, key))) fail("The agent did not stop: nothing is previewed. Try again in a moment.");
   }
+  // Joined, with what the agent remembers of its sessions and its participant, read once it has stopped and never written,
+  // so that a span's place in its session and what is said of the participant are what the agent would send.
+  const memory = joined ? { sessions: readSessions(path.join(agentDirectory, sessionsFile)), participant: readParticipant(path.join(agentDirectory, participantFile)) } : {};
+  const filter = (other, options) => transform.filter(other, { ...options, ...memory, ...(catalog ? { catalog } : {}) });
   let started;
   try {
     started = await startPreview({ files: joined ? [] : files, filter, key, print: (line) => console.log(line), signal: stop.signal, port: joined ? config.port : undefined, command: studyCommand(needStudy()) });

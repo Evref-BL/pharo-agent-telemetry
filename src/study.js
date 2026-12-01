@@ -41,7 +41,7 @@ import { withCatalog } from "./catalog.js";
  * @property {string} [token] the shared token. Public: it keeps scanners out, not people
  * @property {{ name: string, contact: string }} [controller] who runs the study and decides why and how the data is processed (under the GDPR, its controller), and how a participant reaches them
  * @property {string} [dpo] how a participant reaches a data protection officer, for a study that has one; `join` does not wait for it
- * @property {{ provider: string, region: string, importer: string, archive: string }} [host] where the data is: the company hosting the collector's VM (under the GDPR, a processor), its region, what runs the scheduled job that copies the archive every day, and where it keeps it
+ * @property {{ provider: string, region: string, importer: string, archive: string } | { provider: string, region: string, keeps: true, copies?: { by: string, into: string }[] }} [host] where the data is: who hosts the collector's machine (under the GDPR, a processor when not the controller), and its region; then either what runs the scheduled job that copies the archive every day and deletes it, and where it keeps it, or `keeps: true` for a machine that keeps its archive, with the jobs that copy it and where each puts its copy
  * @property {string} [catalogUrl] where the agents ask for a newer catalog: a URL on the collector's own host, which serves it as /pharo-agent-telemetry/catalog.json
  * @property {string} [catalogPublicKey] the Ed25519 public key the agents check a catalog's signature with, as `sign-catalog --new-key` prints it; the private key is the operators' alone
  */
@@ -74,6 +74,31 @@ const set = (object) => Object.fromEntries(Object.entries(object ?? {}).filter((
  */
 function unmarked(name, text) {
   if (/[<>]|```|~~~/.test(text)) throw new Error(`${studyFiles.study}: ${name} holds <, > or a code fence, which the participants page would not show as written.`);
+}
+
+/**
+ * Refuses a host that is neither of the two the participants page describes:
+ * a provider's machine emptied by an import that copies the archive into a
+ * store (`importer`, `archive`), or a machine that keeps its archive
+ * (`keeps: true`), with the copies made of it (`copies`, each `by` a job,
+ * `into` a store).
+ */
+function hostFacts(host, line) {
+  if (typeof host !== "object" || Array.isArray(host)) throw new Error(`${studyFiles.study}: collector.host is an object.`);
+  const keeps = host.keeps === true;
+  const facts = keeps ? ["provider", "region", "keeps", "copies"] : ["provider", "region", "importer", "archive"];
+  for (const name of Object.keys(host)) {
+    if (!facts.includes(name)) throw new Error(`${studyFiles.study}: collector.host.${name} is no fact of a host that ${keeps ? "keeps its archive" : "an import empties"} (${facts.join(", ")}).`);
+  }
+  for (const name of facts.filter((name) => name !== "keeps" && name !== "copies")) line(`collector.host.${name}`, host[name]);
+  if (!keeps) return;
+  const copies = host.copies ?? [];
+  if (!Array.isArray(copies)) throw new Error(`${studyFiles.study}: collector.host.copies is a list.`);
+  copies.forEach((copy, index) => {
+    if (typeof copy !== "object" || copy === null || Object.keys(copy).some((name) => name !== "by" && name !== "into")) throw new Error(`${studyFiles.study}: collector.host.copies[${index}] holds by and into alone.`);
+    line(`collector.host.copies[${index}].by`, copy.by);
+    line(`collector.host.copies[${index}].into`, copy.into);
+  });
 }
 
 /**
@@ -111,11 +136,13 @@ export function readStudy(directory) {
   for (const name of Object.keys(collector)) {
     if (!collectorFacts.includes(name)) throw new Error(`${studyFiles.study}: collector.${name} is no collector fact (${collectorFacts.join(", ")}).`);
   }
+  const line = (name, each) => {
+    if (typeof each !== "string" || each.trim() === "" || /[\r\n]/.test(each)) throw new Error(`${studyFiles.study}: ${name} is text on one line.`);
+    unmarked(name, each);
+  };
   for (const [name, value] of Object.entries(collector)) {
-    for (const [part, each] of typeof value === "object" ? Object.entries(value) : [["", value]]) {
-      if (typeof each !== "string" || each.trim() === "" || /[\r\n]/.test(each)) throw new Error(`${studyFiles.study}: collector.${name}${part ? `.${part}` : ""} is text on one line.`);
-      unmarked(`collector.${name}${part ? `.${part}` : ""}`, each);
-    }
+    if (name === "host") hostFacts(value, line);
+    else for (const [part, each] of typeof value === "object" ? Object.entries(value) : [["", value]]) line(`collector.${name}${part ? `.${part}` : ""}`, each);
   }
   return { directory: absolute, id: study.id, name: pkg.name, version: pkg.version, page: study.page ?? undefined, collector, text };
 }

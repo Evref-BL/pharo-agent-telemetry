@@ -1,8 +1,8 @@
 // What a deployed collector must do, asked from outside as a participant's
 // tools reach it: refuse a request without the token, serve nothing but
-// /v1/traces and the signed catalog, and take a span with it. The span is of
-// no service of ours, so the collector takes it and keeps nothing of it: the
-// archive never holds a check.
+// /v1/traces and the signed catalog, keep the archive from the participants'
+// token, and take a span with it. The span is of no service of ours, so the
+// collector takes it and keeps nothing of it: the archive never holds a check.
 import { fetchCatalog, verifyCatalog } from "./agent.js";
 import { catalogLeftOut, catalogProblem } from "./rules.js";
 
@@ -65,6 +65,8 @@ export async function checkDeployment(endpoint, token, fetcher = fetch, { public
   await expect("a request with another token is refused", post("/v1/traces", { authorization: "Bearer not-the-token" }), "401");
   await expect("nothing but /v1/traces is served", post("/v1/logs", { authorization: `Bearer ${token}` }), "404");
   await expect("the root serves nothing", fetcher(`${base}/`), "404");
+  await expect("the archive is not served to the participants' token", fetcher(`${base}/pharo-agent-telemetry/archive/`, { headers: { authorization: `Bearer ${token}`, accept: "application/json" } }), "404");
+  await expect("the archive's volume is not told to the participants' token", fetcher(`${base}/pharo-agent-telemetry/volume.json`, { headers: { authorization: `Bearer ${token}` } }), "404");
   await expect("a span with the token is taken", post("/v1/traces", { authorization: `Bearer ${token}` }), "200");
   if (publicKey !== undefined) {
     const fetched = await fetchCatalog(url ?? `${base}/pharo-agent-telemetry/catalog.json`);

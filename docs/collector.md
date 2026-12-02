@@ -8,7 +8,8 @@ OpenTelemetry Collector checks the shared token, applies the allowlist's rules
 again, whatever sent the request, hashes the ids again with `ID_HASH_KEY`, and
 writes OTLP JSON lines to one file a day, `archive/traces-YYYY-MM-DD.jsonl`
 (the day it received them, UTC), rotated every 10 MB. Nothing in the archive
-is ever deleted but by the import.
+is ever deleted but by the import. To `ARCHIVE_TOKEN`'s holder alone, Caddy
+also serves the archive, read only, and how full its volume is.
 
 ## Deploying
 
@@ -21,22 +22,24 @@ dependency. What only people can decide comes first:
    DPO's reading of the study's `docs/participants.md` and allowlist, which
    make the notice for the connection.
 2. A VM, Ubuntu 24.04, with a DNS name pointing at it and SSH for its
-   administrators and the import job, where the study's law lets the data
-   be (in the EU, for example, under the GDPR). The participants page names
-   its provider and region. 2 vCPU, 2 GB of memory and 20 GB of disk take a study's
-   volume many times over.
+   administrators, where the study's law lets the data be (in the EU, for
+   example, under the GDPR). The participants page names its provider and
+   region. 2 vCPU and 2 GB of memory take a study's volume many times over.
+   The archive is best on a volume of its own (`ARCHIVE_DIR`), extendable
+   and backed up, sized from the study's volume as the store measures it.
 3. Where the spans go from the archive: a store, and a scheduled job that
-   copies the archive over SSH, loads each finished file into it, and
-   deletes the file once it is stored. Or a machine that keeps its
-   archive (`host.keeps` in `study.json`), with any job that copies it
-   and deletes nothing (`host.copies`): give such a job a read-only key.
+   copies the archive, loads each finished file into it, and deletes the
+   file once it is stored. Or a machine that keeps its archive (`host.keeps`
+   in `study.json`), with any job that copies it and deletes nothing
+   (`host.copies`). A job that deletes copies over SSH; one that deletes
+   nothing can copy over HTTPS, with `ARCHIVE_TOKEN`.
 
 Then, on the VM:
 
 ```sh
 git clone <the study's repository> /srv/pharo-agent-telemetry
 cd /srv/pharo-agent-telemetry/collector
-sudo sh setup-vm.sh '<the import job's SSH public key>'
+sudo sh setup-vm.sh '<the import job's SSH public key>'   # none if it copies over HTTPS
 cp .env.example .env            # set SITE_ADDRESS and COLLECTOR_TOKEN
 sudo ./start.sh
 ```
@@ -47,14 +50,22 @@ collector's user (10001), and the user `importer`, in its group, whose key
 may only rsync the archive (`rrsync`): no shell, nothing outside it, so the
 import job's `COLLECTOR_ARCHIVE` is `.`. Running it again changes nothing.
 
-`start.sh` caps the archive at half the free space of its disk
-(`ARCHIVE_MAX_MB`), so it never fills the disk should the import stop: past
-the cap, the guard container marks the archive full and Caddy refuses new
-spans (507) until the import has made room; nothing is lost that was taken.
-It also makes `ID_HASH_KEY` at each start unless `.env` sets one: the key is
-in the collector's environment only, never in the archive. So `docker compose`
-refuses any other command without them: `docker ps` and `docker logs
-pharo-agent-telemetry-caddy-1` show the stack, and `sudo ./start.sh` restarts it.
+The archive's volume is used, and never filled: while less than
+`ARCHIVE_RESERVE_PERCENT` of it is free (5 unless `.env` says otherwise),
+the guard container marks it full, and Caddy refuses new spans with 503 and
+`Retry-After`, OpenTelemetry's answer to try again later. Nothing taken is
+lost, and nothing is deleted. The guard also writes the volume's size and
+what is used and free, which Caddy serves at
+`/pharo-agent-telemetry/volume.json` to `ARCHIVE_TOKEN`'s holder: the import
+warns from there long before the reserve is reached, for the volume to be
+extended.
+
+`start.sh` makes `ID_HASH_KEY` at each start unless `.env` sets one: the key
+is in the collector's environment only, never in the archive. Without
+`ARCHIVE_TOKEN` in `.env`, it makes one too, which nobody holds, so the
+archive's routes serve no one. So `docker compose` refuses any other command
+without them: `docker ps` and `docker logs pharo-agent-telemetry-caddy-1`
+show the stack, and `sudo ./start.sh` restarts it.
 `SAMPLING_PERCENTAGE` in `.env` keeps only that share of the traces, a call's
 spans all together; it stays at 100 unless the volume outgrows the import.
 
@@ -76,7 +87,8 @@ Deploy a release's catalog once that release is on npm, so that `join`
 finds it.
 
 From anywhere, check what participants rely on: the token is required,
-nothing but `/v1/traces` and the catalog is served, a span is taken, and,
+nothing but `/v1/traces` and the catalog is served, the archive is kept
+from the participants' token, a span is taken, and,
 once `catalogPublicKey` is set, the catalog is signed by its key, holds
 this checkout's sets and names its release. The span it sends is of no service the allowlist lists, so the
 collector keeps nothing of it.
@@ -92,9 +104,18 @@ are set, and the participants page says what is missing until then. The
 study's `npm publish` refuses (`pharo-agent-telemetry check-release`) while
 the page lacks any of them.
 
-The import job reads the archive over SSH as `importer`, whose key
-`setup-vm.sh` locks to rsync of the archive, loads each finished file into
-the study's store, and deletes it once stored. A day's file is written until
+The import job copies the archive in one of two ways:
+
+- Over HTTPS, read only, with `ARCHIVE_TOKEN`: `GET
+  /pharo-agent-telemetry/archive/` with `Accept: application/json` lists the
+  files, with their size and time, and `GET
+  /pharo-agent-telemetry/archive/<file>` serves one, with `ETag` and ranges.
+  Nothing else needs to reach the machine. Such a job deletes nothing.
+- Over SSH as `importer`, whose key `setup-vm.sh` locks to rsync of the
+  archive, loading each finished file into the study's store and deleting
+  it once stored.
+
+A day's file is written until
 the day is over (UTC); a file rotated out at 10 MB is complete at once. The
 files are OTLP JSON lines, which the OpenTelemetry Collector's
 `otlpjsonfile` receiver reads, so the store can be any OpenTelemetry

@@ -2,13 +2,14 @@
 # Prepares a fresh Ubuntu 24.04 VM (Oracle Cloud's among others) to run the
 # collector, as root, once:
 #
-#   sudo sh setup-vm.sh '<the import job's SSH public key>'
+#   sudo sh setup-vm.sh ['<the import job's SSH public key>']
 #
 # It installs Docker from Docker's own repository and security updates, lets
 # in SSH, HTTP and HTTPS only, makes the archive this directory's compose file
-# writes (owned by the collector's user, 10001), and the user the import job
-# logs in as, whose key may only rsync that archive: no shell, nothing
-# outside it, so the job's COLLECTOR_ARCHIVE is `.`. Run it from the
+# writes (owned by the collector's user, 10001), and the user an import job
+# that copies over SSH logs in as, whose key may only rsync that archive: no
+# shell, nothing outside it, so the job's COLLECTOR_ARCHIVE is `.`. A job
+# that copies over HTTPS needs no key: it holds ARCHIVE_TOKEN. Run it from the
 # collector's directory, where the study's `collector/` was copied; then
 # write .env and run ./start.sh. Running it again changes nothing.
 set -eu

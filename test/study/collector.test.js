@@ -20,6 +20,7 @@ import { allowlist, comparable, expectedSpans, hashedTrace, ruleFixtures, study,
 const composeFile = path.join(studyPath(study, "collector"), "compose.yaml");
 const forbidden = fs.readFileSync(new URL("../fixtures/forbidden.json", import.meta.url), "utf8");
 const token = "test-token";
+const archiveToken = "archive-token-of-the-import-job-0123";
 const project = `pat-collector-test-${process.pid}`;
 // Docker, and its Compose plugin, which the collector runs with.
 const dockerRuns = spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0 && spawnSync("docker", ["compose", "version"], { stdio: "ignore" }).status === 0;
@@ -59,7 +60,8 @@ before(async () => {
     PUBLISHED_DIR: published,
     HTTP_PORT: `127.0.0.1:${port}`,
     HTTPS_PORT: `127.0.0.1:${await freePort()}`,
-    ARCHIVE_MAX_MB: "1000",
+    ARCHIVE_RESERVE_PERCENT: "5",
+    ARCHIVE_TOKEN: archiveToken,
     GUARD_INTERVAL: "1",
   };
   compose("up", "-d", "--wait");
@@ -112,7 +114,7 @@ test("a request without the token is refused and archives nothing", { skip: !doc
 test("check-deployment finds everything a participant relies on", { skip: !dockerRuns }, async () => {
   const results = await checkDeployment(endpoint, token, fetch, { publicKey: publicKeyOf(catalogKey), allowlist, sets: catalogPayload(allowlist, "").sets });
   assert.deepEqual(results.filter((result) => !result.held), []);
-  assert.equal(results.length, 8);
+  assert.equal(results.length, 10);
   // Where the agents ask for it, should catalogUrl name another path.
   const elsewhere = await checkDeployment(endpoint, token, fetch, { publicKey: publicKeyOf(catalogKey), url: `${endpoint}/pharo-agent-telemetry/other.json` });
   assert.deepEqual(elsewhere.filter((result) => !result.held).map((result) => result.saw), ["HTTP 404"]);
@@ -211,19 +213,54 @@ test("sampling keeps or drops all of a call's spans together", { skip: !dockerRu
   }
 });
 
-test("past its cap the archive refuses new spans rather than lose any", { skip: !dockerRuns, timeout: 60_000 }, async () => {
-  const before = archiveLines().length;
-  env = { ...env, ARCHIVE_MAX_MB: "0" };
-  compose("up", "-d", "--wait", "guard");
-  let status;
-  for (let attempt = 0; attempt < 20 && status !== 507; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    status = (await send(componentSpan("plexus", "5b000000000000000000000000000001", "b000000000000003"), { authorization: `Bearer ${token}` })).status;
+test("the archive and its volume's use are served, read only, to the archive's token alone", { skip: !dockerRuns }, async () => {
+  await archived((requests) => requests.length > 0);
+  const names = fs.readdirSync(archive).filter((name) => /^traces-.*\.jsonl$/.test(name)).sort();
+  const listing = (headers) => fetch(`${endpoint}/pharo-agent-telemetry/archive/`, { headers: { accept: "application/json", ...headers } });
+  assert.equal((await listing({})).status, 404);
+  assert.equal((await listing({ authorization: `Bearer ${token}` })).status, 404);
+  const listed = await listing({ authorization: `Bearer ${archiveToken}` });
+  assert.equal(listed.status, 200);
+  const files = /** @type {Array<{ name: string, size: number, mod_time: string }>} */ (await listed.json());
+  assert.deepEqual(files.map((file) => file.name).filter((name) => names.includes(name)).sort(), names);
+  const first = `${endpoint}/pharo-agent-telemetry/archive/${names[0]}`;
+  const served = await fetch(first, { headers: { authorization: `Bearer ${archiveToken}` } });
+  assert.equal(served.status, 200);
+  const text = await served.text();
+  assert.ok(text.length > 0 && fs.readFileSync(path.join(archive, names[0]), "utf8").startsWith(text));
+  assert.equal((await fetch(first, { headers: { authorization: `Bearer ${token}` } })).status, 404);
+  for (const method of ["PUT", "DELETE", "POST"]) {
+    assert.equal((await fetch(first, { method, body: method === "DELETE" ? undefined : "x", headers: { authorization: `Bearer ${archiveToken}` } })).status, 404, method);
   }
-  assert.equal(status, 507);
-  assert.ok(archiveLines().length >= before, "nothing was deleted");
-  env = { ...env, ARCHIVE_MAX_MB: "1000" };
+  assert.ok(fs.existsSync(path.join(archive, names[0])));
+  const volume = await fetch(`${endpoint}/pharo-agent-telemetry/volume.json`, { headers: { authorization: `Bearer ${archiveToken}` } });
+  assert.equal(volume.status, 200);
+  const { size, used, free, reservePercent } = await volume.json();
+  assert.ok(size > 0 && used >= 0 && free > 0 && free <= size, JSON.stringify({ size, used, free }));
+  assert.equal(reservePercent, 5);
+  assert.equal((await fetch(`${endpoint}/pharo-agent-telemetry/volume.json`, { headers: { authorization: `Bearer ${token}` } })).status, 404);
+});
+
+test("with the volume all but full, new spans are refused, with when to try again, and none is lost", { skip: !dockerRuns, timeout: 60_000 }, async () => {
+  const before = archiveLines().length;
+  // Keeping all of the volume free can never hold.
+  env = { ...env, ARCHIVE_RESERVE_PERCENT: "100" };
   compose("up", "-d", "--wait", "guard");
+  let response;
+  for (let attempt = 0; attempt < 20 && response?.status !== 503; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    response = await send(componentSpan("plexus", "5b000000000000000000000000000001", "b000000000000003"), { authorization: `Bearer ${token}` });
+  }
+  assert.equal(response?.status, 503);
+  assert.equal(response?.headers.get("retry-after"), "3600");
+  assert.ok(archiveLines().length >= before, "nothing was deleted");
+  env = { ...env, ARCHIVE_RESERVE_PERCENT: "5" };
+  compose("up", "-d", "--wait", "guard");
+  for (let attempt = 0; attempt < 20 && response?.status !== 200; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    response = await send(componentSpan("plexus", "5b000000000000000000000000000002", "b000000000000004"), { authorization: `Bearer ${token}` });
+  }
+  assert.equal(response?.status, 200);
 });
 
 test("a request the proxy cannot pass on leaves no client address in its log", { skip: !dockerRuns, timeout: 60_000 }, async () => {

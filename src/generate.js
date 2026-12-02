@@ -352,9 +352,8 @@ ${rules.blocked.map(({ pattern }) => `      - ${quoted(pattern)}`).join("\n")}
 
 exporters:
   # One file a day, traces-YYYY-MM-DD.jsonl, by the day each request arrived;
-  # a day over 10 MB goes on in a further file. None is ever deleted here:
-  # the import deletes each once the study's store holds its spans, and guard.sh
-  # stops new spans should it fall behind.
+  # a day over 10 MB goes on in a further file. None is ever deleted here,
+  # and guard.sh stops new spans before the archive's volume fills.
   file/archive:
     path: /archive/traces-*.jsonl
     format: json
@@ -623,15 +622,15 @@ export function participantsPage(allowlist, study) {
   const howLong = host?.keeps
     ? `The collector writes what arrives into one file a day, named after the day
 it arrived, a day the file's spans also carry. It keeps every file, so the
-archive knows the day each span arrived${copies.length > 0 ? "; a copy keeps neither the file nor the day" : ""}. Once
-the archive takes half its disk's free space, the collector refuses new spans
+archive knows the day each span arrived${copies.length > 0 ? "; a copy keeps neither the file nor the day" : ""}. Should
+the archive's disk come close to full, the collector refuses new spans
 rather than delete any.`
     : `The collector writes what arrives into one file a day, named after the day
 it arrived, a day the file's spans also carry; the import keeps neither. The
 collector never deletes a file the daily import has not loaded, and the
 import deletes each file once the study's store holds its spans. Should the
-import stop, the collector refuses new spans once its archive takes half its
-disk's free space, rather than delete any.`;
+archive's disk come close to full, the collector refuses new spans rather
+than delete any.`;
   return `<!-- Generated from study.json, allowlist.json and catalog.json by \`pharo-agent-telemetry generate\`. Do not edit. -->
 # What the Pharo tools send when you join
 

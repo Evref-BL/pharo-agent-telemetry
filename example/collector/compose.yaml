@@ -1,8 +1,9 @@
 # The collector: Caddy terminates TLS and passes /v1/traces on, and serves
 # the catalog `pharo-agent-telemetry sign-catalog` signed into ./published; the
 # OpenTelemetry Collector keeps what the allowlist allows and writes it to
-# ./archive, one file a day, where the import job collects it; the guard
-# makes Caddy refuse new spans while the archive is over its cap.
+# ./archive, one file a day, which Caddy serves, read only, to the import
+# job's token; the guard makes Caddy refuse new spans while the archive's
+# volume is all but full, and says how full it is.
 name: ${COMPOSE_PROJECT_NAME:-pharo-agent-telemetry}
 
 services:
@@ -11,6 +12,7 @@ services:
     restart: unless-stopped
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+      ARCHIVE_TOKEN: ${ARCHIVE_TOKEN:?start with ./start.sh, or set ARCHIVE_TOKEN}
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
@@ -20,6 +22,7 @@ services:
       - caddy-config:/config
       - guard:/guard:ro
       - ${PUBLISHED_DIR:-./published}:/published:ro
+      - ${ARCHIVE_DIR:-./archive}:/archive:ro
     depends_on:
       - otelcol
     logging: &logs
@@ -46,13 +49,13 @@ services:
         limits:
           memory: 512M
 
-  # A shell loop: Caddy's image has the shell and du it needs, and is pinned.
+  # A shell loop: Caddy's image has the shell and df it needs, and is pinned.
   guard:
     image: caddy:2.11.9
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/guard.sh"]
     environment:
-      ARCHIVE_MAX_MB: ${ARCHIVE_MAX_MB:?start with ./start.sh, or set ARCHIVE_MAX_MB}
+      ARCHIVE_RESERVE_PERCENT: ${ARCHIVE_RESERVE_PERCENT:-5}
       GUARD_INTERVAL: ${GUARD_INTERVAL:-30}
     volumes:
       - ./guard.sh:/guard.sh:ro

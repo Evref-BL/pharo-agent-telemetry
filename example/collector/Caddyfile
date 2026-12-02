@@ -1,10 +1,12 @@
-# Only /v1/traces is served, with the signed catalog the agents ask for at
-# most once a day; bodies are capped and must arrive in time, and nothing
-# about the client (address, forwarded headers) reaches the collector. Caddy writes no access log unless asked to, and the loggers that
-# would write a request's address (a failed request, a failed upstream, a
-# failed TLS handshake) write nothing: what Caddy still logs is its own start
-# and its certificates. While guard.sh says the archive is full, new spans are
-# refused rather than old ones deleted.
+# Serves /v1/traces, the signed catalog the agents ask for at most once a
+# day, and, to ARCHIVE_TOKEN's holder alone, the archive and its volume's use,
+# read only. Bodies are capped and must arrive in time, and nothing about the
+# client (address, forwarded headers) reaches the collector. Caddy writes no
+# access log unless asked to, and the loggers that would write a request's
+# address (a failed request, a failed upstream, a failed TLS handshake) write
+# nothing: what Caddy still logs is its own start and its certificates. While
+# guard.sh says the archive's volume is all but full, new spans are refused,
+# with when to try again, rather than old ones deleted.
 {
 	servers {
 		timeouts {
@@ -27,7 +29,8 @@
 			root /guard
 			try_files /full
 		}
-		respond @full 507
+		header @full Retry-After 3600
+		respond @full 503
 		request_body {
 			max_size 4MB
 		}
@@ -48,6 +51,31 @@
 		rewrite * /catalog.json
 		header Content-Type application/json
 		header Cache-Control "public, max-age=3600"
+		file_server
+	}
+	# The archive's files, and their list as JSON to a request that accepts
+	# it, for the import to copy.
+	@archive {
+		method GET HEAD
+		path /pharo-agent-telemetry/archive/*
+		header Authorization "Bearer {$ARCHIVE_TOKEN}"
+	}
+	handle @archive {
+		root * /archive
+		uri strip_prefix /pharo-agent-telemetry/archive
+		header Cache-Control no-cache
+		file_server browse
+	}
+	@volume {
+		method GET HEAD
+		path /pharo-agent-telemetry/volume.json
+		header Authorization "Bearer {$ARCHIVE_TOKEN}"
+	}
+	handle @volume {
+		root * /guard
+		rewrite * /volume.json
+		header Content-Type application/json
+		header Cache-Control no-store
 		file_server
 	}
 	handle {

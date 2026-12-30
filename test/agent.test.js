@@ -351,16 +351,21 @@ test("a copy starts a file a day, and counts what it cannot write", () => {
     now += 1_000;
     copy.add({ a: 2 });
     assert.deepEqual(fs.readdirSync(path.join(directory, "copy")).sort(), ["received-2026-12-30.jsonl", "received-2026-12-31.jsonl"]);
+    // What a full disk left of a line spoils no other request.
+    const file = path.join(directory, "copy", copyFile(now));
+    fs.appendFileSync(file, '{"cut');
+    copy.add({ a: 5 });
+    assert.equal(fs.readFileSync(file, "utf8"), '{"a":2}\n{"cut\n{"a":5}\n');
     // A directory where the day's file goes: the request is not written, and nothing is thrown.
     now += 86_400_000;
     fs.mkdirSync(path.join(directory, "copy", copyFile(now)));
     copy.add({ a: 3 });
-    assert.equal(copy.state.written, 2);
+    assert.equal(copy.state.written, 3);
     assert.equal(copy.state.failed, 1);
     assert.equal(typeof copy.state.failure, "string");
     now += 86_400_000;
     copy.add({ a: 4 });
-    assert.deepEqual(copy.state, { directory: path.join(directory, "copy"), written: 3, failed: 1 });
+    assert.deepEqual(copy.state, { directory: path.join(directory, "copy"), written: 4, failed: 1 });
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

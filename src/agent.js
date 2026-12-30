@@ -62,7 +62,8 @@ export const copyFile = (at) => `received-${new Date(at).toISOString().slice(0, 
 /**
  * Keeps the participant's own copy of what the tools sent, before the filter:
  * one request a line, a file a day, readable by its owner only. A request it
- * could not write is counted, and stops nothing.
+ * could not write is counted, and stops nothing. What a full disk or a crash
+ * left of a line is ended first, so it spoils no other request.
  *
  * @param {string} directory
  */
@@ -74,7 +75,15 @@ export function createCopy(directory, now = Date.now) {
     add(request) {
       try {
         fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-        fs.appendFileSync(path.join(directory, copyFile(now())), `${JSON.stringify(request)}\n`, { mode: 0o600 });
+        const file = fs.openSync(path.join(directory, copyFile(now())), "a+", 0o600);
+        try {
+          const { size } = fs.fstatSync(file);
+          const last = Buffer.alloc(1);
+          const cut = size > 0 && fs.readSync(file, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
+          fs.appendFileSync(file, `${cut ? "\n" : ""}${JSON.stringify(request)}\n`);
+        } finally {
+          fs.closeSync(file);
+        }
         counts.written += 1;
         failure = undefined;
       } catch (error) {

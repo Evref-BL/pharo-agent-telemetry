@@ -632,7 +632,7 @@ test("join --copy keeps the participant's own copy where they say, until --copy=
   assert.equal(cli("join", "--endpoint", "https://c.test").status, 0);
   assert.equal(settings().copy, copy);
   fs.writeFileSync(path.join(agent, "state.json"), JSON.stringify({ started: new Date().toISOString(), received: {}, forwarded: {}, copy: { directory: copy, written: 7, failed: 2, failure: "ENOSPC" } }));
-  assert.ok(cli("status").stdout.includes(`Your copy: ${copy}, 7 request(s) written, 2 not written, the last too: ENOSPC.`));
+  assert.ok(cli("status").stdout.includes(`Your copy: ${copy}, 7 request(s) written since the agent started, 2 not written, the last too: ENOSPC.`));
   // A place that cannot be written is refused, and what was joined stays.
   fs.writeFileSync(path.join(home, "file"), "");
   const refused = cli("join", "--endpoint", "https://c.test", `--copy=${path.join(home, "file", "copy")}`);
@@ -643,7 +643,9 @@ test("join --copy keeps the participant's own copy where they say, until --copy=
   const left = cli("leave");
   assert.ok(left.stdout.includes(`Your copy of what the tools sent stays in ${copy}.`), left.stdout);
   assert.deepEqual(fs.readdirSync(copy), ["received-2026-12-30.jsonl"]);
-  assert.equal(cli("join", "--endpoint", "https://c.test", `--copy=${copy}`).status, 0);
+  // The shell leaves the ~ of --copy=~/there as it is.
+  assert.equal(cli("join", "--endpoint", "https://c.test", "--copy=~/my copy").status, 0);
+  assert.equal(settings().copy, copy);
   const ended = cli("join", "--endpoint", "https://c.test", "--copy=");
   assert.equal(ended.status, 0, ended.stderr);
   assert.doesNotMatch(ended.stdout, /Your copy/);

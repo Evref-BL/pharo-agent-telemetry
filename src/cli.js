@@ -5,6 +5,7 @@
 // Every command acts on the agent of the home it runs for, as HOME and
 // XDG_CONFIG_HOME say, and on that agent's own service: see src/service.js.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { pathToFileURL } from "node:url";
@@ -205,7 +206,8 @@ async function answers(port, key, wait) {
 function copyDirectory(/** @type {string | undefined} */ given, /** @type {string | undefined} */ earlier) {
   if (given === undefined) return earlier;
   if (given === "") return undefined;
-  const directory = path.resolve(given);
+  // No shell expands the ~ of --copy=~/there.
+  const directory = path.resolve(given.replace(/^~(?=$|[\\/])/, () => os.homedir()));
   try {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.accessSync(directory, fs.constants.W_OK);
@@ -393,7 +395,7 @@ function stateLines(state, port) {
   }
   if (state.copy) {
     const { directory, written, failed, failure } = state.copy;
-    lines.push(`Your copy: ${directory}, ${written} request(s) written${failed > 0 ? `, ${failed} not written${failure ? `, the last too: ${failure}` : ""}` : ""}.`);
+    lines.push(`Your copy: ${directory}, ${written} request(s) written since the agent started${failed > 0 ? `, ${failed} not written${failure ? `, the last too: ${failure}` : ""}` : ""}.`);
   }
   if (state.pausedUntil && Date.parse(state.pausedUntil) > Date.now()) lines.push(`Sending is paused after a failure until ${state.pausedUntil}.`);
   return lines;

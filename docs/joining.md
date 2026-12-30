@@ -59,6 +59,15 @@ a run out, since a settings file that gives any replaces them all.
 `npx <the study's package> agent` does, as where the service manager
 refuses one (over SSH on macOS, on Linux without a systemd user session).
 
+`join --copy=<directory>` also keeps, on the participant's machine only, all
+the tools send to the agent, before the filter: one OTLP request a line, in a
+file for each day in UTC (`received-2026-12-30.jsonl`), readable by its owner
+only (on Windows, by whoever may read the directory). The collector keeps less, and the agent drops what it cannot send while
+the collector is down; the copy misses neither. Nothing deletes it, `leave`
+included. Joining again with the same configuration directory keeps the
+setting, and `--copy=` ends it. `status` says how many requests were written
+since the agent started. A preview writes none.
+
 `leave` stops and removes the service, the agent's files and key, and both
 blocks, wherever a tool may have read them: it finds the agents this home's
 service definitions run, whatever `XDG_CONFIG_HOME` the join saw, and the

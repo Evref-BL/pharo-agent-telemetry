@@ -56,6 +56,47 @@ export const sessionsFile = "sessions.json";
 /** Where the agent keeps what it says of its participant: when it first ran, and the sessions it saw start in the last seven days. */
 export const participantFile = "participant.json";
 
+/** The file of the participant's own copy that holds what came on a day, in UTC. */
+export const copyFile = (at) => `received-${new Date(at).toISOString().slice(0, 10)}.jsonl`;
+
+/**
+ * Keeps the participant's own copy of what the tools sent, before the filter:
+ * one request a line, a file a day, readable by its owner only. A request it
+ * could not write is counted, and stops nothing. What a full disk or a crash
+ * left of a line is ended first, so it spoils no other request.
+ *
+ * @param {string} directory
+ */
+export function createCopy(directory, now = Date.now) {
+  const counts = { written: 0, failed: 0 };
+  /** @type {string | undefined} */
+  let failure;
+  return {
+    add(request) {
+      try {
+        fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+        const file = fs.openSync(path.join(directory, copyFile(now())), "a+", 0o600);
+        try {
+          const { size } = fs.fstatSync(file);
+          const last = Buffer.alloc(1);
+          const cut = size > 0 && fs.readSync(file, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
+          fs.appendFileSync(file, `${cut ? "\n" : ""}${JSON.stringify(request)}\n`);
+        } finally {
+          fs.closeSync(file);
+        }
+        counts.written += 1;
+        failure = undefined;
+      } catch (error) {
+        counts.failed += 1;
+        failure = /** @type {any} */ (error)?.code ?? "failed";
+      }
+    },
+    get state() {
+      return { directory, ...counts, ...(failure ? { failure } : {}) };
+    },
+  };
+}
+
 /** The file the agent says in what it received and sent, beside its settings. */
 export const stateFile = "state.json";
 
@@ -282,10 +323,11 @@ export function split(request, cap = sendCap) {
  *   role?: "agent" | "preview",
  *   stop?: () => void,
  *   now?: () => number,
+ *   copy?: (request: any) => void,
  * }} options
  * @returns {Promise<{ port: number, closed: Promise<void> }>}
  */
-export async function startAgent({ port, transform, keep, observe, signal, secret, role = "agent", stop, now = Date.now }) {
+export async function startAgent({ port, transform, keep, observe, signal, secret, role = "agent", stop, now = Date.now, copy }) {
   let lastStop = 0;
   const instance = randomBytes(16).toString("hex");
   const server = http.createServer((request, response) => {
@@ -343,6 +385,7 @@ export async function startAgent({ port, transform, keep, observe, signal, secre
     try {
       const text = /\bgzip\b/i.test(encoding ?? "") ? zlib.gunzipSync(body, { maxOutputLength: bodyCap }).toString("utf8") : body.toString("utf8");
       const parsed = JSON.parse(text);
+      copy?.(parsed);
       const kept = await transform(kind, parsed);
       observe?.(kind, parsed, kept);
       if (kept) keep(kept, kind);
@@ -669,9 +712,9 @@ export const clientNames = { names: 16, length: 64 };
  * What the agent says in its state file: when it started, the requests and
  * spans it received of each tool, how many spans the filter kept, the names
  * of the clients it kept as `_OTHER`, when the last request came, and what
- * it sent. It stays on this machine, for `status`.
+ * it sent and copied. It stays on this machine, for `status`.
  */
-export function agentState(forwarder, now = Date.now, catalog = () => undefined) {
+export function agentState(forwarder, now = Date.now, catalog = () => undefined, copy = undefined) {
   const started = new Date(now()).toISOString();
   /** @type {Record<string, { requests: number, kept: number, spans: number, keptSpans: number, last: string }>} */
   const received = {};
@@ -707,6 +750,7 @@ export function agentState(forwarder, now = Date.now, catalog = () => undefined)
         ...(clients.size > 0 ? { unknownClients: { spans: Object.fromEntries(clients), ...(otherClients > 0 ? { otherNames: otherClients } : {}) } } : {}),
         forwarded: { ...forwarder.counts, ...(last ? { last: { at: new Date(last.at).toISOString(), outcome: last.outcome } } : {}) },
         ...(forwarder.closedUntil > now() ? { pausedUntil: new Date(forwarder.closedUntil).toISOString() } : {}),
+        ...(copy ? { copy: copy.state } : {}),
         catalog: catalog(),
       }, null, 2)}\n`;
     },
@@ -749,13 +793,14 @@ export function keptCatalog(directory, config, transform, now = Date.now()) {
  * with the sets of one whose signature holds from then on, without a restart.
  * When a catalog whose signature holds names a newer release of its study, it
  * tells its participant once (`notify`), and status says it; it installs
- * nothing.
+ * nothing. With `copy` in agent.json, a directory, it also keeps there all it
+ * receives.
  *
  * @param {string} directory
  * @param {{ catalogEvery?: number, now?: () => number, notify?: (title: string, text: string) => void }} [options]
  */
 export async function runAgent(directory, { catalogEvery: every = catalogEvery, now = Date.now, notify = notifyDesktop } = {}) {
-  const { port, endpoint, token, catalog: source } = JSON.parse(fs.readFileSync(path.join(directory, "agent.json"), "utf8"));
+  const { port, endpoint, token, catalog: source, copy: copyDirectory } = JSON.parse(fs.readFileSync(path.join(directory, "agent.json"), "utf8"));
   const { filter, catalog: builtIn, catalogRefusal, catalogAdded, packageName, version } = await import(pathToFileURL(path.join(directory, "telemetry-transform.mjs")).href);
   let secret;
   try {
@@ -801,7 +846,8 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
   };
   // A send's outcome is saved as a request's is, so status shows the last one whatever comes after.
   const forwarder = createForwarder({ endpoint, token, settled: () => changed() });
-  const state = agentState(forwarder, now, () => ({ ...inUse, ...(checked ? { checked } : {}), ...(outcome ? { outcome } : {}), ...(told !== undefined && later(told, version) ? { newer: { name: packageName, version: told } } : {}) }));
+  const copy = typeof copyDirectory === "string" ? createCopy(copyDirectory, now) : undefined;
+  const state = agentState(forwarder, now, () => ({ ...inUse, ...(checked ? { checked } : {}), ...(outcome ? { outcome } : {}), ...(told !== undefined && later(told, version) ? { newer: { name: packageName, version: told } } : {}) }), copy);
   let pending;
   const write = (name, text) => {
     const file = path.join(directory, name);
@@ -862,6 +908,7 @@ export async function runAgent(directory, { catalogEvery: every = catalogEvery, 
     signal: stop.signal,
     secret,
     stop: () => stop.abort(),
+    copy: copy?.add,
   });
   save();
   await closed;

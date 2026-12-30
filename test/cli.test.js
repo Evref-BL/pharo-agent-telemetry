@@ -620,6 +620,38 @@ test("join --no-service installs no service, and says the agent sends only while
   assert.ok(installedDefinitions({ home, env, agent: path.join(agent, "agent.mjs") }).length > 0);
 }));
 
+test("join --copy keeps the participant's own copy where they say, until --copy= ends it, and leave leaves it there", () => withHome(({ home, cli, agent }) => {
+  const settings = () => JSON.parse(fs.readFileSync(path.join(agent, "agent.json"), "utf8"));
+  const copy = path.join(home, "my copy");
+  const joined = cli("join", "--endpoint", "https://c.test", `--copy=${copy}`);
+  assert.equal(joined.status, 0, joined.stderr);
+  assert.ok(joined.stdout.includes(`Your copy: ${copy}\n`), joined.stdout);
+  assert.equal(settings().copy, copy);
+  assert.ok(fs.statSync(copy).isDirectory());
+  // Joining again, as for a newer release, keeps it.
+  assert.equal(cli("join", "--endpoint", "https://c.test").status, 0);
+  assert.equal(settings().copy, copy);
+  fs.writeFileSync(path.join(agent, "state.json"), JSON.stringify({ started: new Date().toISOString(), received: {}, forwarded: {}, copy: { directory: copy, written: 7, failed: 2, failure: "ENOSPC" } }));
+  assert.ok(cli("status").stdout.includes(`Your copy: ${copy}, 7 request(s) written since the agent started, 2 not written, the last too: ENOSPC.`));
+  // A place that cannot be written is refused, and what was joined stays.
+  fs.writeFileSync(path.join(home, "file"), "");
+  const refused = cli("join", "--endpoint", "https://c.test", `--copy=${path.join(home, "file", "copy")}`);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /--copy: .* cannot be written \(ENOTDIR\)/);
+  assert.equal(settings().copy, copy);
+  fs.writeFileSync(path.join(copy, "received-2026-12-30.jsonl"), "{}\n");
+  const left = cli("leave");
+  assert.ok(left.stdout.includes(`Your copy of what the tools sent stays in ${copy}.`), left.stdout);
+  assert.deepEqual(fs.readdirSync(copy), ["received-2026-12-30.jsonl"]);
+  // The shell leaves the ~ of --copy=~/there as it is.
+  assert.equal(cli("join", "--endpoint", "https://c.test", "--copy=~/my copy").status, 0);
+  assert.equal(settings().copy, copy);
+  const ended = cli("join", "--endpoint", "https://c.test", "--copy=");
+  assert.equal(ended.status, 0, ended.stderr);
+  assert.doesNotMatch(ended.stdout, /Your copy/);
+  assert.equal(settings().copy, undefined);
+}));
+
 test("status and join know a joined preview from another program, and a preview killed before it started the agent again", () => withHome(async ({ config, env, cli }) => {
   assert.equal(cli("join", "--endpoint", "https://c.test").status, 0);
   const port = JSON.parse(fs.readFileSync(path.join(config, "pharo-agent-telemetry", "agent.json"), "utf8")).port;

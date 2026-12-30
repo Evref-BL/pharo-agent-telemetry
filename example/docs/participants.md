@@ -21,6 +21,10 @@ sessions it saw start in the last seven days, by the hash of their ids, with
 what it said of each. That file never leaves your machine, and `leave`
 deletes it.
 
+To keep your own usage data in full, join with `--copy=<directory>`: the
+agent then also writes there all it receives, before the filter. That copy
+stays on your machine, and nothing deletes it.
+
 The collector applies the same rules again to whatever arrives, and drops
 what they do not keep. Both are made from one list, and so is this page.
 

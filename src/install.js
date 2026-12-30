@@ -83,7 +83,7 @@ export async function freePort(random = Math.random) {
   throw new Error(`No port between ${agentPorts.first} and ${agentPorts.last} is free.`);
 }
 
-/** The agent's settings, when it has some. @returns {{ study?: string, port: number, endpoint: string, token?: string, catalog?: { url: string, publicKey: string }, service?: false } | undefined} */
+/** The agent's settings, when it has some. @returns {{ study?: string, port: number, endpoint: string, token?: string, catalog?: { url: string, publicKey: string }, service?: false, copy?: string } | undefined} */
 export function readAgentConfig(directory) {
   try {
     const config = JSON.parse(fs.readFileSync(path.join(directory, configFile), "utf8"));
@@ -105,7 +105,7 @@ export function readKey(directory) {
  * so the tools' settings stay right.
  *
  * @param {string} directory
- * @param {{ study?: string, endpoint: string, token?: string, port: number }} config
+ * @param {{ study?: string, endpoint: string, token?: string, port: number, copy?: string }} config
  * @param {Record<string, string>} files packagedFiles of the study: names and texts
  */
 export function installAgent(directory, config, files) {

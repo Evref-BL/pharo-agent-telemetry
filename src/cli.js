@@ -5,6 +5,7 @@
 // Every command acts on the agent of the home it runs for, as HOME and
 // XDG_CONFIG_HOME say, and on that agent's own service: see src/service.js.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { pathToFileURL } from "node:url";
@@ -36,6 +37,8 @@ Options for join:
   --token <token>    That collector's token.
   --force            Replace OpenTelemetry settings you wrote yourself; leave puts them back.
   --no-service       Install no service: the agent sends only while the agent command runs.
+  --copy <directory> Also keep there, on this machine, all the tools send, before the filter.
+                     Joining again keeps it; --copy= ends it.
   --yes              Agree to what a newer release keeps that the installed one did not, unasked.
 Options for leave:
   --force            Remove each settings file whole, settings of your own in it included.`;
@@ -195,6 +198,25 @@ async function answers(port, key, wait) {
   return false;
 }
 
+/**
+ * Where the participant keeps a copy of what the tools send: the directory
+ * given, made when it is not there, the one of the earlier join when none is
+ * given, or none when it is given empty.
+ */
+function copyDirectory(/** @type {string | undefined} */ given, /** @type {string | undefined} */ earlier) {
+  if (given === undefined) return earlier;
+  if (given === "") return undefined;
+  // No shell expands the ~ of --copy=~/there.
+  const directory = path.resolve(given.replace(/^~(?=$|[\\/])/, () => os.homedir()));
+  try {
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    fs.accessSync(directory, fs.constants.W_OK);
+  } catch (error) {
+    fail(`--copy: ${directory} cannot be written (${/** @type {any} */ (error).code}).`);
+  }
+  return directory;
+}
+
 async function join() {
   const { collector, id } = needStudy();
   // The study's collector, even when --endpoint names it, is joined as the study's.
@@ -228,6 +250,7 @@ async function join() {
   }
   await agreeToChanges();
   const earlier = readAgentConfig(agentDirectory);
+  const copy = copyDirectory(values.copy, earlier?.copy);
   const earlierKey = readKey(agentDirectory);
   if (earlier && earlierKey && (await whoListens(earlier.port, earlierKey)) === "preview") fail("A preview runs in the agent's place. Stop it first.");
   // What is yours in each file is kept for leave to put back: a file of your own whole, or your settings beside an earlier block of ours.
@@ -248,7 +271,7 @@ async function join() {
   const port = earlier && earlier.port <= agentPorts.last ? earlier.port : await freePort();
   // Only the study's collector's host serves the catalog the study signs.
   const catalog = ours ? { catalog: { url: collector.catalogUrl, publicKey: collector.catalogPublicKey } } : {};
-  installAgent(agentDirectory, { study: id, port, endpoint, token, ...catalog, ...(withService ? {} : { service: false }) }, packagedFiles(needStudy()));
+  installAgent(agentDirectory, { study: id, port, endpoint, token, ...catalog, ...(withService ? {} : { service: false }), ...(copy ? { copy } : {}) }, packagedFiles(needStudy()));
   if (withService) {
     try {
       installService(service);
@@ -280,6 +303,7 @@ async function join() {
   console.log(earlier?.port === port ? samePort : hostRestart);
   console.log(mcpAlone);
   console.log(`Agent: ${agentDirectory}`);
+  if (copy) console.log(`Your copy: ${copy}`);
   const { node, lasts } = stableNode();
   if (withService && !lasts) console.log(`The agent runs ${node}, which goes away when that Node is upgraded or removed: run join again then.`);
   for (const file of files) console.log(`Settings: ${file}`);
@@ -322,6 +346,7 @@ async function leave() {
     }
   }
   let stopped = false;
+  const copies = [];
   for (const directory of allAgentDirectories()) {
     const config = readAgentConfig(directory);
     const key = readKey(directory);
@@ -329,9 +354,11 @@ async function leave() {
     if (config && key) await stopAgent(config.port, key);
     const hadService = removeService(serviceOf(directory));
     const removed = removeAgent(directory);
+    if (config?.copy) copies.push(config.copy);
     stopped ||= hadService || removed.length > 0;
   }
   if (stopped) console.log("Stopped and removed the agent, its files and its key.");
+  for (const copy of copies) console.log(`Your copy of what the tools sent stays in ${copy}.`);
   if (refusals.length > 0) console.log(`The service manager was not asked to stop the agent's service (${refusals[0]}): its definition is removed, so it does not start again at the next login.`);
   if (!found && !stopped) {
     console.log("Not joined: no agent and no block of settings of ours were found, so nothing was removed.");
@@ -365,6 +392,10 @@ function stateLines(state, port) {
   const forwarded = state.forwarded ?? {};
   if (forwarded.last) {
     lines.push(`Sent to the collector: ${forwarded.sent ?? 0} request(s), ${forwarded.failed ?? 0} failed, ${forwarded.refused ?? 0} refused, ${forwarded.dropped ?? 0} dropped; the last send ${ago(forwarded.last.at)}: ${forwarded.last.outcome}.`);
+  }
+  if (state.copy) {
+    const { directory, written, failed, failure } = state.copy;
+    lines.push(`Your copy: ${directory}, ${written} request(s) written since the agent started${failed > 0 ? `, ${failed} not written${failure ? `, the last too: ${failure}` : ""}` : ""}.`);
   }
   if (state.pausedUntil && Date.parse(state.pausedUntil) > Date.now()) lines.push(`Sending is paused after a failure until ${state.pausedUntil}.`);
   return lines;
@@ -546,6 +577,7 @@ export async function main(args, options = {}) {
       token: { type: "string" },
       force: { type: "boolean" },
       "no-service": { type: "boolean" },
+      copy: { type: "string" },
       yes: { type: "boolean" },
       study: { type: "string" },
       help: { type: "boolean", short: "h" },
